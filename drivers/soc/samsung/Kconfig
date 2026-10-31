@@ -75,4 +75,22 @@ config SAMSUNG_PM_CHECK_CHUNKSIZE
 config EXYNOS_REGULATOR_COUPLER
 	bool "Exynos SoC Regulator Coupler" if COMPILE_TEST
 	depends on ARCH_EXYNOS || COMPILE_TEST
+
+config SAMSUNG_SEC_LOG_CONSOLE
+	bool "Samsung sec_log RAM console"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	help
+	  Mirror the kernel console log into Samsung's "sec_log" RAM ring
+	  buffer, the persistent log area the stock Samsung kernel reads
+	  back after a reboot and exposes as /proc/last_kmsg.  The ring
+	  layout and the write algorithm are byte-identical to the stock
+	  implementation, so a mainline kernel can leave its log where a
+	  following stock kernel (e.g. after a crash of a test kernel)
+	  recovers it without UART or USB.
+
+	  The region comes from the "sec_log=<size>@<base>" kernel command
+	  line (size must be a power of two), or, absent that, from a DT
+	  reserved-memory node with compatible = "samsung,sec-log" whose
+	  reg covers the ring and its 8-byte header.  It is mapped
+	  uncached/write-combined, so no cache flush is needed at reboot.
 endif
