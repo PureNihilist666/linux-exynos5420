@@ -14,6 +14,25 @@
 	model = "Samsung Klimt WiFi based on Exynos5420";
 	compatible = "samsung,klimt-wifi", "samsung,exynos5420", \
 		     "samsung,exynos5";
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/*
+		 * Samsung sec_log ring (SBOOT T700XXS1CRI2 passes
+		 * sec_log=0x200000@0x26000000): "LOGM" magic and write
+		 * pointer at base - 8, 2 MiB ring at base.  The stock/TWRP
+		 * kernel shows it as /proc/last_kmsg after a warm reboot.
+		 * Rounded down to a page boundary to cover the header.
+		 */
+		sec-log@25fff000 {
+			compatible = "samsung,sec-log";
+			reg = <0x25fff000 0x201000>;
+			no-map;
+		};
+	};
 };
 
 &ldo15_reg {
