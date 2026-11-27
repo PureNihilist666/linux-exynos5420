@@ -21,16 +21,38 @@
 		ranges;
 
 		/*
-		 * Samsung sec_log ring (SBOOT T700XXS1CRI2 passes
-		 * sec_log=0x200000@0x26000000): "LOGM" magic and write
-		 * pointer at base - 8, 2 MiB ring at base.  The stock/TWRP
-		 * kernel shows it as /proc/last_kmsg after a warm reboot.
-		 * Rounded down to a page boundary to cover the header.
+		 * The sec_log ring is reserved by the driver from SBOOT's
+		 * sec_log=0x200000@0x26000000 argument, so it needs no node here.
+		 *
+		 * SBOOT leaves its boot logo in a 1600x2560 XRGB8888 framebuffer
+		 * at 0x67000000 (s3cfb.bootloaderfb=0x67000000) and keeps the
+		 * FIMD -> MIC -> DSIM1 -> S6E3HA1 pipeline scanning it out in
+		 * video mode.  16 MiB covers 1600 * 2560 * 4 bytes.
 		 */
-		sec-log@25fff000 {
-			compatible = "samsung,sec-log";
-			reg = <0x25fff000 0x201000>;
+		cont_splash: framebuffer@67000000 {
+			reg = <0x67000000 0x1000000>;
 			no-map;
+		};
+	};
+
+	chosen {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/*
+		 * Boot test only: reuse the bootloader's framebuffer until the
+		 * S6E3HA1 panel driver exists.  Needs clk_ignore_unused and
+		 * pd_ignore_unused so the display clocks/power domain stay on.
+		 */
+		framebuffer@67000000 {
+			compatible = "simple-framebuffer";
+			memory-region = <&cont_splash>;
+			width = <1600>;
+			height = <2560>;
+			stride = <(1600 * 4)>;
+			format = "x8r8g8b8";
+			power-domains = <&disp_pd>;
 		};
 	};
 };
@@ -44,6 +66,8 @@
 
 &ldo17_reg {
 	regulator-name = "VDD_VCI_3V0";
+	/* boot test: panel supply, keep on until a panel driver claims it */
+	regulator-always-on;
 	regulator-min-microvolt = <3000000>;
 	regulator-max-microvolt = <3000000>;
 
@@ -54,6 +78,8 @@
 
 &ldo28_reg {
 	regulator-name = "VDD3_1V8";
+	/* boot test: panel supply, keep on until a panel driver claims it */
+	regulator-always-on;
 	regulator-min-microvolt = <1800000>;
 	regulator-max-microvolt = <1800000>;
 
@@ -64,6 +90,8 @@
 
 &ldo29_reg {
 	regulator-name = "VDDR_1V6";
+	/* boot test: panel supply, keep on until a panel driver claims it */
+	regulator-always-on;
 	regulator-min-microvolt = <1600000>;
 	regulator-max-microvolt = <1600000>;
 
