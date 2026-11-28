@@ -147,9 +147,50 @@
 };
 
 &pinctrl_0 {
+	touchkey_irq: touchkey-irq-pins {
+		samsung,pins = "gpx0-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_F>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
 	touch_irq: touch-irq-pins {
 		samsung,pins = "gpx1-6";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_F>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_1 {
+	touchkey_i2c: touchkey-i2c-pins {
+		samsung,pins = "gpd1-4", "gpd1-5";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_INPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+};
+
+/ {
+	/* Cypress touch keys (Recent, Back) on a bit-banged bus, as the vendor */
+	i2c-touchkey {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpd1 4 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpd1 5 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touchkey_i2c>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		touchkey@20 {
+			compatible = "cypress,midas-touchkey";
+			reg = <0x20>;
+			interrupt-parent = <&gpx0>;
+			interrupts = <0 IRQ_TYPE_EDGE_FALLING>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&touchkey_irq>;
+			vcc-supply = <&ldo30_reg>;	/* 1.9 V core */
+			vdd-supply = <&ldo38_reg>;	/* key LED, 2.5-3.3 V */
+			vddio-supply = <&ldo30_reg>;
+			linux,keycodes = <KEY_APPSELECT KEY_BACK>;
+		};
 	};
 };
