@@ -27,6 +27,7 @@ enum samsung_dsim_type {
 	DSIM_TYPE_EXYNOS3250,
 	DSIM_TYPE_EXYNOS4210,
 	DSIM_TYPE_EXYNOS5410,
+	DSIM_TYPE_EXYNOS5420,
 	DSIM_TYPE_EXYNOS5422,
 	DSIM_TYPE_EXYNOS5433,
 	DSIM_TYPE_EXYNOS7870,
@@ -59,6 +60,7 @@ struct samsung_dsim_driver_data {
 	unsigned int has_clklane_stop:1;
 	unsigned int has_broken_fifoctrl_emptyhdr:1;
 	unsigned int has_sfrctrl:1;
+	unsigned int has_mic:1;
 	struct clk_bulk_data *clk_data;
 	unsigned int num_clks;
 	unsigned int min_freq;
@@ -121,6 +123,7 @@ struct samsung_dsim {
 
 	bool swap_dn_dp_clk;
 	bool swap_dn_dp_data;
+	bool mic_mode;
 	int state;
 	struct drm_property *brightness;
 	struct completion completed;

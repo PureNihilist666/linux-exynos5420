@@ -144,6 +144,11 @@ static const struct samsung_dsim_plat_data exynos5410_dsi_pdata = {
 	.host_ops = &exynos_dsi_exynos_host_ops,
 };
 
+static const struct samsung_dsim_plat_data exynos5420_dsi_pdata = {
+	.hw_type = DSIM_TYPE_EXYNOS5420,
+	.host_ops = &exynos_dsi_exynos_host_ops,
+};
+
 static const struct samsung_dsim_plat_data exynos5422_dsi_pdata = {
 	.hw_type = DSIM_TYPE_EXYNOS5422,
 	.host_ops = &exynos_dsi_exynos_host_ops,
@@ -171,6 +176,10 @@ static const struct of_device_id exynos_dsi_of_match[] = {
 	{
 		.compatible = "samsung,exynos5410-mipi-dsi",
 		.data = &exynos5410_dsi_pdata,
+	},
+	{
+		.compatible = "samsung,exynos5420-mipi-dsi",
+		.data = &exynos5420_dsi_pdata,
 	},
 	{
 		.compatible = "samsung,exynos5422-mipi-dsi",

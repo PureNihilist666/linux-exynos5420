@@ -554,6 +554,41 @@ static const struct samsung_dsim_driver_data exynos5_dsi_driver_data = {
 	.min_freq = 500,
 };
 
+/*
+ * The Exynos5420 DSIM is the Exynos5410 one with a 12 bit vertical
+ * resolution field (needed for 2560 line panels) and MIC (Mobile Image
+ * Compressor) input support.
+ */
+static const struct samsung_dsim_driver_data exynos5420_dsi_driver_data = {
+	.reg_ofs = exynos_reg_ofs,
+	.plltmr_reg = 0x58,
+	.has_legacy_status_reg = 1,
+	.has_mic = 1,
+	.clk_data = exynos3_clk_bulk_data,
+	.num_clks = ARRAY_SIZE(exynos3_clk_bulk_data),
+	.max_freq = 1000,
+	.wait_for_hdr_fifo = 1,
+	.wait_for_reset = 1,
+	.num_bits_resol = 12,
+	.video_mode_bit = 25,
+	.pll_stable_bit = 31,
+	.esc_clken_bit = 28,
+	.byte_clken_bit = 24,
+	.tx_req_hsclk_bit = 31,
+	.lane_esc_clk_bit = 19,
+	.lane_esc_data_offset = 20,
+	.pll_p_offset = 13,
+	.pll_m_offset = 4,
+	.pll_s_offset = 1,
+	.main_vsa_offset = 22,
+	.reg_values = reg_values,
+	.pll_fin_min = 6,
+	.pll_fin_max = 12,
+	.m_min = 41,
+	.m_max = 125,
+	.min_freq = 500,
+};
+
 static const struct samsung_dsim_driver_data exynos5433_dsi_driver_data = {
 	.reg_ofs = exynos5433_reg_ofs,
 	.plltmr_reg = 0xa0,
@@ -683,6 +718,7 @@ samsung_dsim_types[DSIM_TYPE_COUNT] = {
 	[DSIM_TYPE_EXYNOS3250] = &exynos3_dsi_driver_data,
 	[DSIM_TYPE_EXYNOS4210] = &exynos4_dsi_driver_data,
 	[DSIM_TYPE_EXYNOS5410] = &exynos5_dsi_driver_data,
+	[DSIM_TYPE_EXYNOS5420] = &exynos5420_dsi_driver_data,
 	[DSIM_TYPE_EXYNOS5422] = &exynos5422_dsi_driver_data,
 	[DSIM_TYPE_EXYNOS5433] = &exynos5433_dsi_driver_data,
 	[DSIM_TYPE_EXYNOS7870] = &exynos7870_dsi_driver_data,
@@ -1160,12 +1196,65 @@ static int samsung_dsim_init_link(struct samsung_dsim *dsi)
 	return 0;
 }
 
+/*
+ * Video mode with the MIC (Mobile Image Compressor) in front of the DSIM,
+ * as programmed by the Exynos5420 vendor kernel: each line carries the
+ * compressed bit stream (bs_size pixels) and the porches are given in
+ * pixel clocks. The MIC keeps the line period, so the bandwidth saved by
+ * compression is added to the front porch through DSIM_MIC_ON_HFP.
+ */
+#define DSIM_MIC_CTRL_REG		0x88
+#define DSIM_MIC_EN			BIT(1)
+#define DSIM_MIC_ON_H_REG		0x90
+#define DSIM_MIC_ON_HFP_REG		0x9c
+
+static void samsung_dsim_set_mic_display_mode(struct samsung_dsim *dsi)
+{
+	struct drm_display_mode *m = &dsi->mode;
+	unsigned int num_bits_resol = dsi->driver_data->num_bits_resol;
+	unsigned int main_vsa_offset = dsi->driver_data->main_vsa_offset;
+	u32 hfp = m->hsync_start - m->hdisplay;
+	u32 hbp = m->htotal - m->hsync_end;
+	u32 hsa = m->hsync_end - m->hsync_start;
+	u32 bs_size = (m->hdisplay / 4) * 2 + m->hdisplay % 4;
+	u32 reg;
+
+	reg = DSIM_CMD_ALLOW(0xf)
+		| DSIM_STABLE_VFP(m->vsync_start - m->vdisplay)
+		| DSIM_MAIN_VBP(m->vtotal - m->vsync_end);
+	samsung_dsim_write(dsi, DSIM_MVPORCH_REG, reg);
+
+	reg = DSIM_MAIN_HFP(hfp) | DSIM_MAIN_HBP(hbp);
+	samsung_dsim_write(dsi, DSIM_MHPORCH_REG, reg);
+
+	reg = DSIM_MAIN_VSA(m->vsync_end - m->vsync_start, main_vsa_offset)
+		| DSIM_MAIN_HSA(hsa);
+	samsung_dsim_write(dsi, DSIM_MSYNC_REG, reg);
+
+	reg = DSIM_MAIN_HRESOL(bs_size, num_bits_resol) |
+		DSIM_MAIN_VRESOL(m->vdisplay, num_bits_resol);
+	samsung_dsim_write(dsi, DSIM_MDRESOL_REG, reg);
+
+	writel(readl(dsi->reg_base + DSIM_MIC_CTRL_REG) | DSIM_MIC_EN,
+	       dsi->reg_base + DSIM_MIC_CTRL_REG);
+	writel(bs_size, dsi->reg_base + DSIM_MIC_ON_H_REG);
+	writel(hfp + bs_size, dsi->reg_base + DSIM_MIC_ON_HFP_REG);
+
+	dev_info(dsi->dev, "MIC mode: %ux%u, bit stream %u px/line\n",
+		 m->hdisplay, m->vdisplay, bs_size);
+}
+
 static void samsung_dsim_set_display_mode(struct samsung_dsim *dsi)
 {
 	struct drm_display_mode *m = &dsi->mode;
 	unsigned int num_bits_resol = dsi->driver_data->num_bits_resol;
 	unsigned int main_vsa_offset = dsi->driver_data->main_vsa_offset;
 	u32 reg;
+
+	if (dsi->mic_mode && (dsi->mode_flags & MIPI_DSI_MODE_VIDEO)) {
+		samsung_dsim_set_mic_display_mode(dsi);
+		return;
+	}
 
 	if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO) {
 		u64 byte_clk = dsi->hs_clock / 8;
@@ -2140,6 +2229,15 @@ int samsung_dsim_probe(struct platform_device *pdev)
 	dsi->dev = dev;
 	dsi->plat_data = of_device_get_match_data(dev);
 	dsi->driver_data = samsung_dsim_types[dsi->plat_data->hw_type];
+
+	if (dsi->driver_data->has_mic) {
+		struct device_node *mic;
+
+		mic = of_find_compatible_node(NULL, NULL,
+					      "samsung,exynos5420-mic");
+		dsi->mic_mode = mic && of_device_is_available(mic);
+		of_node_put(mic);
+	}
 
 	dsi->supplies[0].supply = "vddcore";
 	dsi->supplies[1].supply = "vddio";
