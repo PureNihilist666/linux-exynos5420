@@ -120,13 +120,6 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 	u8 id[3];
 	int ret;
 
-	/* Not fatal: proves the DSI link and panel answer before we go on. */
-	ret = mipi_dsi_dcs_read(ctx->dsi, 0x04, id, sizeof(id));
-	if (ret == sizeof(id))
-		dev_info(dev, "panel id %02x %02x %02x\n", id[0], id[1], id[2]);
-	else
-		dev_warn(dev, "failed to read panel id: %d\n", ret);
-
 	s6e3ha1_test_key_on(&dsi_ctx);
 	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
 	s6e3ha1_interface_setup(&dsi_ctx);
@@ -146,6 +139,21 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 	/* TODO: gamma / AID / ELVSS / ACL from MTP calibration (brightness) */
 
 	s6e3ha1_test_key_off(&dsi_ctx);
+
+	/*
+	 * Read the ID last: a read needs a bus turnaround, and if the panel
+	 * does not answer one the data lane stays stuck and every later
+	 * command fails too.  Not fatal.
+	 */
+	if (!dsi_ctx.accum_err) {
+		ret = mipi_dsi_dcs_read(ctx->dsi, MIPI_DCS_GET_DISPLAY_ID, id,
+					sizeof(id));
+		if (ret == sizeof(id))
+			dev_info(dev, "panel id %02x %02x %02x\n",
+				 id[0], id[1], id[2]);
+		else
+			dev_warn(dev, "failed to read panel id: %d\n", ret);
+	}
 
 	if (dsi_ctx.accum_err)
 		dev_err(dev, "panel init failed: %d\n", dsi_ctx.accum_err);
