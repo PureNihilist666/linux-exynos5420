@@ -711,6 +711,12 @@
 
 &usbdrd_dwc3_0 {
 	dr_mode = "peripheral";
+	/*
+	 * Hosts put an LPM-capable USB 2.0 link into L1 whenever it idles;
+	 * the gadget then treats the link as suspended and a USB network
+	 * function holds its outgoing data until the next packet.
+	 */
+	snps,usb2-gadget-lpm-disable;
 };
 
 &usbdrd_dwc3_1 {
