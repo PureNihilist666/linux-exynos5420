@@ -47,44 +47,7 @@ static inline struct s6e3ha1 *to_s6e3ha1(struct drm_panel *panel)
 	return container_of(panel, struct s6e3ha1, panel);
 }
 
-/*
- * The vendor driver retries every command up to 5 times, 17 ms apart
- * ("MIPI timeout for PSR"): the panel sometimes misses one while it
- * comes up.  Same here, on top of the multi-context error accumulation.
- */
-#define S6E3HA1_TRIES	5
-
-static void s6e3ha1_write(struct mipi_dsi_multi_context *ctx,
-			  const u8 *seq, size_t len)
-{
-	struct device *dev = &ctx->dsi->dev;
-	ssize_t ret = 0;
-	int i;
-
-	if (ctx->accum_err)
-		return;
-
-	for (i = 0; i < S6E3HA1_TRIES; i++) {
-		ret = mipi_dsi_dcs_write_buffer(ctx->dsi, seq, len);
-		if (ret >= 0)
-			break;
-		msleep(17);
-	}
-
-	if (ret < 0) {
-		dev_err(dev, "command %02x failed after %d tries: %zd\n",
-			seq[0], S6E3HA1_TRIES, ret);
-		ctx->accum_err = ret;
-	} else if (i) {
-		dev_warn(dev, "command %02x needed %d tries\n", seq[0], i + 1);
-	}
-}
-
-#define s6e3ha1_seq(ctx, seq...)					\
-	do {								\
-		static const u8 d[] = { seq };				\
-		s6e3ha1_write(ctx, d, ARRAY_SIZE(d));			\
-	} while (0)
+#define s6e3ha1_seq(ctx, seq...) mipi_dsi_dcs_write_seq_multi(ctx, seq)
 
 /* Level-2 / level-3 "test key" commands unlock the vendor registers. */
 #define s6e3ha1_test_key_on(ctx)					\
@@ -207,11 +170,9 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 	struct device *dev = &ctx->dsi->dev;
 	s6e3ha1_test_key_on(&dsi_ctx);
-	/*
-	 * TE on (35 00), sent by the vendor driver here, is left out for now:
-	 * on this host it was the last command to go out before the link
-	 * stopped transmitting (test 3e).  Video mode does not use TE.
-	 */
+	/* TE (vsync) out, as the vendor driver; used later for PSR */
+	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
+
 	s6e3ha1_interface_setup(&dsi_ctx);
 
 	s6e3ha1_seq(&dsi_ctx, MIPI_DCS_EXIT_SLEEP_MODE);
