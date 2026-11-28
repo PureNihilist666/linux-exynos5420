@@ -34,6 +34,12 @@ struct s6e3ha1 {
 	struct regulator *vci;		/* 3.0 V analog */
 	struct regulator *vddr;		/* 1.6 V DDI core */
 	struct gpio_desc *reset_gpio;
+
+	/* factory calibration, read once from the panel (as the vendor driver) */
+	bool calib_valid;
+	u8 id[3];
+	u8 mtp[87];		/* C8h: gamma offsets, HBM ELVSS, manufacture date */
+	u8 elvss[21];		/* B6h: ELVSS, last byte = non-HBM ELVSS setting */
 };
 
 static inline struct s6e3ha1 *to_s6e3ha1(struct drm_panel *panel)
@@ -152,6 +158,50 @@ static void s6e3ha1_power_off(struct s6e3ha1 *ctx)
 	regulator_disable(ctx->vdd3);
 }
 
+static int s6e3ha1_dcs_read(struct s6e3ha1 *ctx, u8 cmd, u8 *buf, size_t len)
+{
+	int ret;
+
+	/* without this the panel answers with its 1-byte default */
+	ret = mipi_dsi_set_maximum_return_packet_size(ctx->dsi, len);
+	if (ret < 0)
+		return ret;
+	ret = mipi_dsi_dcs_read(ctx->dsi, cmd, buf, len);
+	if (ret < 0)
+		return ret;
+	return ret == len ? 0 : -EIO;
+}
+
+/*
+ * ID (04h), MTP (C8h) and ELVSS (B6h), as the vendor driver reads them at
+ * probe.  They're needed to build the brightness (gamma/AID/ELVSS) tables.
+ * Non-fatal: without them the panel runs at its default brightness.
+ */
+static void s6e3ha1_read_calibration(struct s6e3ha1 *ctx)
+{
+	struct device *dev = &ctx->dsi->dev;
+	int ret;
+
+	ret = s6e3ha1_dcs_read(ctx, MIPI_DCS_GET_DISPLAY_ID, ctx->id,
+			       sizeof(ctx->id));
+	if (!ret)
+		ret = s6e3ha1_dcs_read(ctx, 0xc8, ctx->mtp, sizeof(ctx->mtp));
+	if (!ret)
+		ret = s6e3ha1_dcs_read(ctx, 0xb6, ctx->elvss, sizeof(ctx->elvss));
+	if (ret) {
+		dev_warn(dev, "failed to read the panel calibration: %d\n", ret);
+		return;
+	}
+
+	ctx->calib_valid = true;
+	dev_info(dev, "panel id %02x %02x %02x, manufactured %02x%02x\n",
+		 ctx->id[0], ctx->id[1], ctx->id[2], ctx->mtp[40], ctx->mtp[41]);
+	print_hex_dump(KERN_INFO, "s6e3ha1 mtp: ", DUMP_PREFIX_OFFSET, 16, 1,
+		       ctx->mtp, sizeof(ctx->mtp), false);
+	print_hex_dump(KERN_INFO, "s6e3ha1 elvss: ", DUMP_PREFIX_OFFSET, 16, 1,
+		       ctx->elvss, sizeof(ctx->elvss), false);
+}
+
 static int s6e3ha1_init(struct s6e3ha1 *ctx)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
@@ -178,23 +228,11 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 
 	/* TODO: gamma / AID / ELVSS / ACL from MTP calibration (brightness) */
 
+	/* the calibration registers need test key F0 unlocked */
+	if (!dsi_ctx.accum_err && !ctx->calib_valid)
+		s6e3ha1_read_calibration(ctx);
+
 	s6e3ha1_test_key_off(&dsi_ctx);
-
-	/* panel ID (SBOOT reports it as lcdtype=0x411103); non-fatal */
-	if (!dsi_ctx.accum_err) {
-		u8 id[3];
-		int ret;
-
-		/* without this the panel answers with its 1-byte default */
-		mipi_dsi_set_maximum_return_packet_size(ctx->dsi, sizeof(id));
-		ret = mipi_dsi_dcs_read(ctx->dsi, MIPI_DCS_GET_DISPLAY_ID,
-					id, sizeof(id));
-		if (ret == sizeof(id))
-			dev_info(dev, "panel id %02x %02x %02x\n",
-				 id[0], id[1], id[2]);
-		else
-			dev_warn(dev, "failed to read panel id: %d\n", ret);
-	}
 
 	if (dsi_ctx.accum_err)
 		dev_err(dev, "panel init failed: %d\n", dsi_ctx.accum_err);
