@@ -188,6 +188,7 @@ struct fimd_context {
 	bool				i80_if;
 	bool				suspended;
 	bool				dp_clk_enabled;
+	bool				mic_enabled;
 	wait_queue_head_t		wait_vsync_queue;
 	atomic_t			wait_vsync_event;
 	atomic_t			win_updated;
@@ -554,13 +555,15 @@ static void fimd_commit(struct exynos_drm_crtc *crtc)
 		return;
 	}
 
-	/* TODO: When MIC is enabled for display path, the lcdblk_mic_bypass
-	 * bit should be cleared.
+	/*
+	 * Route the output through the MIC (Mobile Image Compressor) when one
+	 * is enabled for this display path, otherwise bypass it.
 	 */
 	if (driver_data->has_mic_bypass && ctx->sysreg &&
 	    regmap_update_bits(ctx->sysreg,
 				driver_data->lcdblk_offset,
 				0x1 << driver_data->lcdblk_mic_bypass_shift,
+				ctx->mic_enabled ? 0 :
 				0x1 << driver_data->lcdblk_mic_bypass_shift)) {
 		DRM_DEV_ERROR(ctx->dev,
 			      "Failed to update sysreg for bypass mic.\n");
@@ -1238,6 +1241,17 @@ static int fimd_probe(struct platform_device *pdev)
 	if (IS_ERR(ctx->sysreg)) {
 		dev_warn(dev, "failed to get system register.\n");
 		ctx->sysreg = NULL;
+	}
+
+	if (ctx->driver_data->has_mic_bypass) {
+		struct device_node *mic;
+
+		mic = of_find_compatible_node(NULL, NULL,
+					      "samsung,exynos5420-mic");
+		ctx->mic_enabled = mic && of_device_is_available(mic);
+		of_node_put(mic);
+		if (ctx->mic_enabled)
+			dev_info(dev, "output routed through MIC\n");
 	}
 
 	ctx->bus_clk = devm_clk_get(dev, "fimd");
