@@ -1250,8 +1250,9 @@ static void samsung_dsim_set_mic_display_mode(struct samsung_dsim *dsi)
 	u32 bs_size = (m->hdisplay / 4) * 2 + m->hdisplay % 4;
 	u32 reg;
 
-	reg = DSIM_CMD_ALLOW(0xf)
-		| DSIM_STABLE_VFP(m->vsync_start - m->vdisplay)
+	/* CMD_ALLOW and STABLE_VFP as the vendor kernel sets them with MIC */
+	reg = DSIM_CMD_ALLOW(6)
+		| DSIM_STABLE_VFP(1)
 		| DSIM_MAIN_VBP(m->vtotal - m->vsync_end);
 	samsung_dsim_write(dsi, DSIM_MVPORCH_REG, reg);
 
@@ -1958,7 +1959,8 @@ static int samsung_dsim_atomic_check(struct drm_bridge *bridge,
 	 * and error, it appears that the HBP and HSA do not appearto need the same
 	 * correction that HFP does.
 	 */
-	if (dsi->lanes > 1) {
+	/* With the MIC, porches are programmed in pixels: no lane rounding. */
+	if (dsi->lanes > 1 && !dsi->mic_mode) {
 		int hfp = adjusted_mode->hsync_start - adjusted_mode->hdisplay;
 		int remainder = hfp % dsi->lanes;
 
