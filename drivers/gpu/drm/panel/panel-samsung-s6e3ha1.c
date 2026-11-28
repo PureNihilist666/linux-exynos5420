@@ -160,7 +160,11 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 	int ret;
 
 	s6e3ha1_test_key_on(&dsi_ctx);
-	s6e3ha1_seq(&dsi_ctx, MIPI_DCS_SET_TEAR_ON, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
+	/*
+	 * TE on (35 00), sent by the vendor driver here, is left out for now:
+	 * on this host it was the last command to go out before the link
+	 * stopped transmitting (test 3e).  Video mode does not use TE.
+	 */
 	s6e3ha1_interface_setup(&dsi_ctx);
 
 	s6e3ha1_seq(&dsi_ctx, MIPI_DCS_EXIT_SLEEP_MODE);
