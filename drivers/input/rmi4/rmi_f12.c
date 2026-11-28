@@ -24,6 +24,11 @@ enum rmi_f12_object_type {
 };
 
 #define F12_DATA1_BYTES_PER_OBJ			8
+
+/* F12 control 23: object types to report */
+#define F12_OBJ_TYPE_FINGER			BIT(0)
+#define F12_OBJ_TYPE_PALM			BIT(2)
+#define F12_OBJ_TYPE_HAND_EDGE			BIT(7)
 #define RMI_F12_QUERY_RESOLUTION		29
 
 struct f12_data {
@@ -305,6 +310,36 @@ static int rmi_f12_write_control_regs(struct rmi_function *fn)
 			ret = rmi_write_block(rmi_dev,
 				fn->fd.control_base_addr + control_offset,
 				buf, control_size);
+			if (ret)
+				return ret;
+		}
+	}
+
+	/*
+	 * Control 23 subpacket 0 enables object classes.  Have the firmware
+	 * classify palms (reported as MT_TOOL_PALM, which userspace ignores)
+	 * and hand edges (type 8, not reported at all) instead of turning
+	 * them into fingers, as the vendor driver does (0x85).
+	 */
+	item = rmi_get_register_desc_item(&f12->control_reg_desc, 23);
+	if (item && rmi_register_desc_has_subpacket(item, 0)) {
+		u8 types;
+
+		control_offset = rmi_register_desc_calc_reg_offset(
+					&f12->control_reg_desc, 23);
+		ret = rmi_read_block(rmi_dev, fn->fd.control_base_addr +
+				     control_offset, buf, 1);
+		if (ret)
+			return ret;
+
+		types = buf[0] | F12_OBJ_TYPE_FINGER | F12_OBJ_TYPE_PALM |
+			F12_OBJ_TYPE_HAND_EDGE;
+		if (types != buf[0]) {
+			dev_info(&fn->dev, "object types %#04x -> %#04x\n",
+				 buf[0], types);
+			buf[0] = types;
+			ret = rmi_write_block(rmi_dev, fn->fd.control_base_addr +
+					      control_offset, buf, 1);
 			if (ret)
 				return ret;
 		}
