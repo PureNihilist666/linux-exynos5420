@@ -61,6 +61,13 @@ struct samsung_dsim_driver_data {
 	unsigned int has_broken_fifoctrl_emptyhdr:1;
 	unsigned int has_sfrctrl:1;
 	unsigned int has_mic:1;
+	/*
+	 * Optional vendor-validated PHYTIMING, PHYTIMING1, PHYTIMING2 values,
+	 * used instead of the generic D-PHY calculation when the PLL runs at
+	 * phy_timing_hs_clock.
+	 */
+	const u32 *phy_timing;
+	u32 phy_timing_hs_clock;
 	struct clk_bulk_data *clk_data;
 	unsigned int num_clks;
 	unsigned int min_freq;

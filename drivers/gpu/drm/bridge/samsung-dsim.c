@@ -559,11 +559,27 @@ static const struct samsung_dsim_driver_data exynos5_dsi_driver_data = {
  * resolution field (needed for 2560 line panels) and MIC (Mobile Image
  * Compressor) input support.
  */
+/*
+ * Exynos5420 D-PHY timings at 512 MHz (1024 Mbps per lane), from Samsung's
+ * vendor kernel.  The generic calculation gives about half of these
+ * (TLPX of 3 byte clocks, below the 50 ns minimum), and the panel then
+ * never answers a bus turnaround.
+ */
+static const u32 exynos5420_phy_timing[] = {
+	DSIM_PHYTIMING_LPX(0x06) | DSIM_PHYTIMING_HS_EXIT(0x0b),
+	DSIM_PHYTIMING1_CLK_PREPARE(0x07) | DSIM_PHYTIMING1_CLK_ZERO(0x27) |
+	DSIM_PHYTIMING1_CLK_POST(0x0d) | DSIM_PHYTIMING1_CLK_TRAIL(0x08),
+	DSIM_PHYTIMING2_HS_PREPARE(0x09) | DSIM_PHYTIMING2_HS_ZERO(0x0d) |
+	DSIM_PHYTIMING2_HS_TRAIL(0x0b),
+};
+
 static const struct samsung_dsim_driver_data exynos5420_dsi_driver_data = {
 	.reg_ofs = exynos_reg_ofs,
 	.plltmr_reg = 0x58,
 	.has_legacy_status_reg = 1,
 	.has_mic = 1,
+	.phy_timing = exynos5420_phy_timing,
+	.phy_timing_hs_clock = 512000000,
 	.clk_data = exynos3_clk_bulk_data,
 	.num_clks = ARRAY_SIZE(exynos3_clk_bulk_data),
 	.max_freq = 1000,
@@ -1003,6 +1019,21 @@ static void samsung_dsim_set_phy_ctrl(struct samsung_dsim *dsi)
 		reg_values[PHYCTRL_SLEW_UP];
 
 	samsung_dsim_write(dsi, DSIM_PHYCTRL_REG, reg);
+
+	if (driver_data->phy_timing) {
+		if (dsi->hs_clock == driver_data->phy_timing_hs_clock) {
+			samsung_dsim_write(dsi, DSIM_PHYTIMING_REG,
+					   driver_data->phy_timing[0]);
+			samsung_dsim_write(dsi, DSIM_PHYTIMING1_REG,
+					   driver_data->phy_timing[1]);
+			samsung_dsim_write(dsi, DSIM_PHYTIMING2_REG,
+					   driver_data->phy_timing[2]);
+			return;
+		}
+		dev_warn(dsi->dev,
+			 "no validated D-PHY timings for %u Hz, calculating\n",
+			 dsi->hs_clock);
+	}
 
 	/*
 	 * T LPX: Transmitted length of any Low-Power state period
