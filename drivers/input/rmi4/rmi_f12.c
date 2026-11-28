@@ -366,6 +366,41 @@ static int rmi_f12_config(struct rmi_function *fn)
 	return 0;
 }
 
+static ssize_t double_tap_wake_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct f12_data *f12 = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", f12->sensor.tap_wake);
+}
+
+static ssize_t double_tap_wake_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	struct f12_data *f12 = dev_get_drvdata(dev);
+	bool on;
+	int error;
+
+	error = kstrtobool(buf, &on);
+	if (error)
+		return error;
+
+	rmi_2d_sensor_set_tap_wake(&f12->sensor, on);
+
+	return count;
+}
+static DEVICE_ATTR_RW(double_tap_wake);
+
+static struct attribute *rmi_f12_attrs[] = {
+	&dev_attr_double_tap_wake.attr,
+	NULL
+};
+
+static const struct attribute_group rmi_f12_group = {
+	.attrs = rmi_f12_attrs,
+};
+
 static int rmi_f12_probe(struct rmi_function *fn)
 {
 	struct f12_data *f12;
@@ -585,6 +620,10 @@ static int rmi_f12_probe(struct rmi_function *fn)
 		return -ENOMEM;
 
 	ret = rmi_2d_sensor_configure_input(fn, sensor);
+	if (ret)
+		return ret;
+
+	ret = devm_device_add_group(&fn->dev, &rmi_f12_group);
 	if (ret)
 		return ret;
 

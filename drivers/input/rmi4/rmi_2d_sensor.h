@@ -69,6 +69,16 @@ struct rmi_2d_sensor {
 	u8 y_mm;
 	enum rmi_reg_state dribble;
 	enum rmi_reg_state palm_detect;
+
+	/* double tap to wake (off by default, sysfs double_tap_wake) */
+	bool tap_wake;
+	unsigned long down_slots;	/* slots with a contact */
+	int down_slot;			/* the single contact, or -1 */
+	ktime_t down_time;
+	int down_x, down_y;
+	bool down_moved;
+	ktime_t tap_time;		/* the previous tap, 0 if none */
+	int tap_x, tap_y;
 };
 
 int rmi_2d_sensor_of_probe(struct device *dev,
@@ -83,6 +93,8 @@ void rmi_2d_sensor_abs_report(struct rmi_2d_sensor *sensor,
 				int slot);
 
 void rmi_2d_sensor_rel_report(struct rmi_2d_sensor *sensor, int x, int y);
+
+void rmi_2d_sensor_set_tap_wake(struct rmi_2d_sensor *sensor, bool on);
 
 int rmi_2d_sensor_configure_input(struct rmi_function *fn,
 					struct rmi_2d_sensor *sensor);

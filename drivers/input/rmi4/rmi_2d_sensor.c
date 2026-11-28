@@ -6,6 +6,7 @@
 
 #include <linux/export.h>
 #include <linux/kernel.h>
+#include <linux/ktime.h>
 #include <linux/device.h>
 #include <linux/of.h>
 #include <linux/input.h>
@@ -64,6 +65,75 @@ void rmi_2d_sensor_abs_process(struct rmi_2d_sensor *sensor,
 }
 EXPORT_SYMBOL_GPL(rmi_2d_sensor_abs_process);
 
+/*
+ * Double tap to wake: two single-finger taps (down < 250 ms, moving less than
+ * 60 px) within 400 ms and 150 px of each other emit KEY_WAKEUP.  Userspace
+ * ignores it while the screen is on.  Mostly useful with the controller kept
+ * powered as a wakeup source during suspend.
+ */
+#define TAP_MAX_MS		250
+#define TAP_MAX_MOVE		60
+#define TAP_GAP_MS		400
+#define TAP_GAP_DIST		150
+
+static void rmi_2d_sensor_tap_wake(struct rmi_2d_sensor *sensor, int slot,
+				   bool down, int x, int y)
+{
+	bool was_down = test_bit(slot, &sensor->down_slots);
+	ktime_t now = ktime_get();
+
+	if (down && !was_down) {
+		set_bit(slot, &sensor->down_slots);
+		/* a second finger cancels the tap */
+		if (hweight_long(sensor->down_slots) == 1) {
+			sensor->down_slot = slot;
+			sensor->down_time = now;
+			sensor->down_x = x;
+			sensor->down_y = y;
+			sensor->down_moved = false;
+		} else {
+			sensor->down_slot = -1;
+		}
+		return;
+	}
+
+	if (down) {
+		if (slot == sensor->down_slot &&
+		    (abs(x - sensor->down_x) > TAP_MAX_MOVE ||
+		     abs(y - sensor->down_y) > TAP_MAX_MOVE))
+			sensor->down_moved = true;
+		return;
+	}
+
+	if (!was_down)
+		return;
+	clear_bit(slot, &sensor->down_slots);
+	if (slot != sensor->down_slot)
+		return;
+	sensor->down_slot = -1;
+
+	if (sensor->down_moved ||
+	    ktime_ms_delta(now, sensor->down_time) > TAP_MAX_MS) {
+		sensor->tap_time = 0;
+		return;
+	}
+
+	if (sensor->tap_time &&
+	    ktime_ms_delta(now, sensor->tap_time) < TAP_GAP_MS &&
+	    abs(sensor->down_x - sensor->tap_x) < TAP_GAP_DIST &&
+	    abs(sensor->down_y - sensor->tap_y) < TAP_GAP_DIST) {
+		input_report_key(sensor->input, KEY_WAKEUP, 1);
+		input_report_key(sensor->input, KEY_WAKEUP, 0);
+		pm_wakeup_event(sensor->fn->rmi_dev->xport->dev, 0);
+		sensor->tap_time = 0;
+		return;
+	}
+
+	sensor->tap_time = now;
+	sensor->tap_x = sensor->down_x;
+	sensor->tap_y = sensor->down_y;
+}
+
 void rmi_2d_sensor_abs_report(struct rmi_2d_sensor *sensor,
 				struct rmi_2d_sensor_abs_object *obj,
 				int slot)
@@ -79,6 +149,12 @@ void rmi_2d_sensor_abs_report(struct rmi_2d_sensor *sensor,
 
 	input_mt_report_slot_state(input, obj->mt_tool,
 				   obj->type != RMI_2D_OBJECT_NONE);
+
+	if (sensor->tap_wake && slot < BITS_PER_LONG)
+		rmi_2d_sensor_tap_wake(sensor, slot,
+				       obj->type == RMI_2D_OBJECT_FINGER,
+				       sensor->tracking_pos[slot].x,
+				       sensor->tracking_pos[slot].y);
 
 	if (obj->type != RMI_2D_OBJECT_NONE) {
 		obj->x = sensor->tracking_pos[slot].x;
@@ -218,6 +294,9 @@ int rmi_2d_sensor_configure_input(struct rmi_function *fn,
 	sensor->input = drv_data->input;
 	rmi_2d_sensor_set_input_params(sensor);
 
+	sensor->down_slot = -1;
+	input_set_capability(sensor->input, EV_KEY, KEY_WAKEUP);
+
 	return 0;
 }
 EXPORT_SYMBOL_GPL(rmi_2d_sensor_configure_input);
@@ -329,3 +408,15 @@ inline int rmi_2d_sensor_of_probe(struct device *dev,
 }
 #endif
 EXPORT_SYMBOL_GPL(rmi_2d_sensor_of_probe);
+
+void rmi_2d_sensor_set_tap_wake(struct rmi_2d_sensor *sensor, bool on)
+{
+	struct device *xport_dev = sensor->fn->rmi_dev->xport->dev;
+
+	sensor->tap_wake = on;
+	sensor->tap_time = 0;
+	/* keep the controller powered and its interrupt armed in suspend */
+	device_set_wakeup_capable(xport_dev, true);
+	device_set_wakeup_enable(xport_dev, on);
+}
+EXPORT_SYMBOL_GPL(rmi_2d_sensor_set_tap_wake);
