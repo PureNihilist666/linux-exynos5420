@@ -142,6 +142,13 @@
 		rmi4-f12@12 {
 			reg = <0x12>;
 			syna,sensor-type = <1>;
+			/* fingers measured <= ~57, palm parts 81-150 */
+			syna,palm-min-size = <80>;
+			/* ~43 mm: the hand's own fringe contacts */
+			syna,palm-radius = <600>;
+			/* the firmware swaps objects between slots: track them */
+			syna,kernel-tracking;
+			syna,tracking-dmax = <400>;
 		};
 	};
 };
