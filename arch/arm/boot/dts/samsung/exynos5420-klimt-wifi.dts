@@ -79,6 +79,22 @@
 	sd-uhs-sdr104;
 	max-frequency = <200000000>;
 	samsung,dw-mshc-sdr-timing = <0 2>;
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/*
+	 * Out-of-band host wake (vendor GPIO_WLAN_HOST_WAKE, active-high level,
+	 * pull-down): the chip can wake the SoC and the SDIO bus may idle.
+	 */
+	wifi@1 {
+		compatible = "brcm,bcm4329-fmac";
+		reg = <1>;
+		interrupt-parent = <&gpx2>;
+		interrupts = <0 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "host-wake";
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_host_wake>;
+	};
 };
 
 &mmc_2 {
@@ -175,6 +191,12 @@
 		samsung,pins = "gpx1-6";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_F>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	wifi_host_wake: wifi-host-wake-pins {
+		samsung,pins = "gpx2-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_F>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
 	};
 };
 
