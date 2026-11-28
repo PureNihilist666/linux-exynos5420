@@ -1618,9 +1618,41 @@ static bool samsung_dsim_transfer_finish(struct samsung_dsim *dsi)
 
 	if (!xfer->rx_len)
 		xfer->result = 0;
+
+	/* TEMPORARY bring-up trace: lane state after each command */
+	dev_info(dsi->dev, "xfer %02x %02x done, status %08x\n",
+		 xfer->packet.header[0],
+		 xfer->packet.payload_length ? xfer->packet.payload[0] :
+					       xfer->packet.header[1],
+		 samsung_dsim_read(dsi, DSIM_STATUS_REG));
+
 	complete(&xfer->completed);
 
 	return start;
+}
+
+/*
+ * After a timed-out command the vendor driver re-initialises the SFR FIFO
+ * pointers, so the stuck packet does not stay queued in front of the
+ * retry.  Also pulse FORCE_STOP_STATE to put the lanes back into LP-11.
+ */
+static void samsung_dsim_recover(struct samsung_dsim *dsi)
+{
+	u32 reg;
+
+	reg = samsung_dsim_read(dsi, DSIM_FIFOCTRL_REG);
+	samsung_dsim_write(dsi, DSIM_FIFOCTRL_REG, reg & ~DSIM_SFR_FIFO);
+	usleep_range(10000, 12000);
+	samsung_dsim_write(dsi, DSIM_FIFOCTRL_REG, reg | DSIM_SFR_FIFO);
+
+	reg = samsung_dsim_read(dsi, DSIM_ESCMODE_REG);
+	samsung_dsim_write(dsi, DSIM_ESCMODE_REG, reg | DSIM_FORCE_STOP_STATE);
+	usleep_range(1000, 2000);
+	samsung_dsim_write(dsi, DSIM_ESCMODE_REG, reg & ~DSIM_FORCE_STOP_STATE);
+
+	dev_err(dsi->dev, "  after recovery: status %08x fifoctrl %08x\n",
+		samsung_dsim_read(dsi, DSIM_STATUS_REG),
+		samsung_dsim_read(dsi, DSIM_FIFOCTRL_REG));
 }
 
 static void samsung_dsim_remove_transfer(struct samsung_dsim *dsi,
@@ -1682,6 +1714,7 @@ static int samsung_dsim_transfer(struct samsung_dsim *dsi,
 			samsung_dsim_read(dsi, DSIM_INTSRC_REG),
 			samsung_dsim_read(dsi, DSIM_INTMSK_REG),
 			samsung_dsim_read(dsi, DSIM_FIFOCTRL_REG));
+		samsung_dsim_recover(dsi);
 		return -ETIMEDOUT;
 	}
 
