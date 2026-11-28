@@ -70,6 +70,17 @@
 	};
 };
 
+/*
+ * Wi-Fi SDIO at UHS SDR104 (200 MHz) like the vendor kernel instead of 50 MHz
+ * high speed.  The Exynos glue raises the CIU clock to 400 MHz (SPLL) and
+ * tunes the sample phase; drive phase 2 is the vendor value (CLKSEL 0x01020000).
+ */
+&mmc_1 {
+	sd-uhs-sdr104;
+	max-frequency = <200000000>;
+	samsung,dw-mshc-sdr-timing = <0 2>;
+};
+
 &mmc_2 {
 	sd-uhs-sdr104;
 };
