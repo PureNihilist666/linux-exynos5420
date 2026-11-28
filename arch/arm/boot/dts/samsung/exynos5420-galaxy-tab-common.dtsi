@@ -732,3 +732,14 @@
 	vdd33-supply = <&ldo9_reg>;
 	vdd10-supply = <&ldo11_reg>;
 };
+
+&pmu_system_controller {
+	/* read by the Samsung bootloader (SBOOT) at boot, as INFORM3 */
+	reboot-mode {
+		compatible = "syscon-reboot-mode";
+		offset = <0x080c>;
+		mode-normal = <0x12345670>;
+		mode-download = <0x12345671>;
+		mode-recovery = <0x12345674>;
+	};
+};
