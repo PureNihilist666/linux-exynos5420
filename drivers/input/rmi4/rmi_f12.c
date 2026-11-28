@@ -310,6 +310,34 @@ static int rmi_f12_write_control_regs(struct rmi_function *fn)
 		}
 	}
 
+	/*
+	 * Control 28 selects the fields reported per object (type, X lsb/msb,
+	 * Y lsb/msb, Z, Wx, Wy).  The object layout parsed here assumes all
+	 * eight, as the data register descriptor does, but firmware may come
+	 * up with fewer (the Samsung S5707 leaves out Z), which shifts every
+	 * object after the first.
+	 */
+	item = rmi_get_register_desc_item(&f12->control_reg_desc, 28);
+	if (item) {
+		control_offset = rmi_register_desc_calc_reg_offset(
+					&f12->control_reg_desc, 28);
+		ret = rmi_read_block(rmi_dev, fn->fd.control_base_addr +
+				     control_offset, buf, 1);
+		if (ret)
+			return ret;
+
+		if (buf[0] != 0xff) {
+			rmi_dbg(RMI_DEBUG_FN, &fn->dev,
+				"enabling all object fields (were %#04x)\n",
+				buf[0]);
+			buf[0] = 0xff;
+			ret = rmi_write_block(rmi_dev, fn->fd.control_base_addr +
+					      control_offset, buf, 1);
+			if (ret)
+				return ret;
+		}
+	}
+
 	return 0;
 
 }
