@@ -68,6 +68,13 @@ struct samsung_dsim_driver_data {
 	 */
 	const u32 *phy_timing;
 	u32 phy_timing_hs_clock;
+	/*
+	 * Request the HS clock only once the lanes are up and in stop state.
+	 * Exynos5420: requested before the lanes are enabled on a freshly
+	 * powered D-PHY, the clock lane never starts properly and nothing
+	 * sent afterwards reaches the panel.
+	 */
+	unsigned int hsclk_after_lanes:1;
 	struct clk_bulk_data *clk_data;
 	unsigned int num_clks;
 	unsigned int min_freq;

@@ -580,6 +580,7 @@ static const struct samsung_dsim_driver_data exynos5420_dsi_driver_data = {
 	.has_mic = 1,
 	.phy_timing = exynos5420_phy_timing,
 	.phy_timing_hs_clock = 512000000,
+	.hsclk_after_lanes = 1,
 	.clk_data = exynos3_clk_bulk_data,
 	.num_clks = ARRAY_SIZE(exynos3_clk_bulk_data),
 	.max_freq = 1000,
@@ -965,8 +966,9 @@ static int samsung_dsim_enable_clock(struct samsung_dsim *dsi)
 		| BIT(driver_data->lane_esc_clk_bit)
 		| DSIM_LANE_ESC_CLK_EN_DATA(BIT(dsi->lanes) - 1,
 					    driver_data->lane_esc_data_offset)
-		| DSIM_BYTE_CLK_SRC(0)
-		| BIT(driver_data->tx_req_hsclk_bit);
+		| DSIM_BYTE_CLK_SRC(0);
+	if (!driver_data->hsclk_after_lanes)
+		reg |= BIT(driver_data->tx_req_hsclk_bit);
 	samsung_dsim_write(dsi, DSIM_CLKCTRL_REG, reg);
 
 	return 0;
@@ -1223,6 +1225,12 @@ static int samsung_dsim_init_link(struct samsung_dsim *dsi)
 
 	reg = DSIM_BTA_TIMEOUT(0xff) | DSIM_LPDR_TIMEOUT(0xffff);
 	samsung_dsim_write(dsi, DSIM_TIMEOUT_REG, reg);
+
+	if (driver_data->hsclk_after_lanes) {
+		reg = samsung_dsim_read(dsi, DSIM_CLKCTRL_REG);
+		reg |= BIT(driver_data->tx_req_hsclk_bit);
+		samsung_dsim_write(dsi, DSIM_CLKCTRL_REG, reg);
+	}
 
 	return 0;
 }
