@@ -438,6 +438,27 @@ static void exynos_cpu_die(unsigned int cpu)
 	if (spurious)
 		pr_warn("CPU%u: %u spurious wakeup calls\n", cpu, spurious);
 }
+
+/*
+ * Confirm that a CPU which went through exynos_cpu_die() is really
+ * powered down.  Without .cpu_kill the ARM kexec code refuses to load
+ * (platform_can_cpu_hotplug() is false), and the CPU hotplug core cannot
+ * tell a dead CPU from one still running.
+ */
+static int exynos_cpu_kill(unsigned int cpu)
+{
+	u32 mpidr = cpu_logical_map(cpu);
+	u32 core_id = MPIDR_AFFINITY_LEVEL(mpidr, 0);
+	int i;
+
+	for (i = 0; i < 100; i++) {
+		if (!exynos_cpu_power_state(core_id))
+			return 1;
+		usleep_range(1000, 2000);
+	}
+
+	return 0;
+}
 #endif /* CONFIG_HOTPLUG_CPU */
 
 const struct smp_operations exynos_smp_ops __initconst = {
@@ -446,5 +467,6 @@ const struct smp_operations exynos_smp_ops __initconst = {
 	.smp_boot_secondary	= exynos_boot_secondary,
 #ifdef CONFIG_HOTPLUG_CPU
 	.cpu_die		= exynos_cpu_die,
+	.cpu_kill		= exynos_cpu_kill,
 #endif
 };
