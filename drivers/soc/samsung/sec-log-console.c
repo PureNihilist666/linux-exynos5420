@@ -300,7 +300,15 @@ static int __init sec_log_console_init(void)
 	}
 
 	register_console(&sec_log_console);
-	sec_log_debugfs_init();
 	return 0;
 }
 console_initcall(sec_log_console_init);
+
+/* debugfs is not up yet at console_initcall time */
+static int __init sec_log_debugfs_late_init(void)
+{
+	if (sec_log_map)
+		sec_log_debugfs_init();
+	return 0;
+}
+late_initcall(sec_log_debugfs_late_init);
