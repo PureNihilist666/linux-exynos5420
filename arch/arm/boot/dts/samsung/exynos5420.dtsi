@@ -700,7 +700,7 @@
 			compatible = "samsung,exynos5420-mipi-dsi";
 			reg = <0x14500000 0x10000>;
 			interrupts = <GIC_SPI 82 IRQ_TYPE_LEVEL_HIGH>;
-			phys = <&mipi_phy 1>;
+			phys = <&mipi_phy 3>;	/* EXYNOS_MIPI_PHY_ID_DSIM1 */
 			phy-names = "dsim";
 			clocks = <&clock CLK_DSIM1>, <&clock CLK_SCLK_MIPI1>;
 			clock-names = "bus_clk", "pll_clk";
