@@ -94,7 +94,20 @@
 };
 
 &fimd {
+	pinctrl-names = "default";
+	pinctrl-0 = <&lcd_te>;
+	/* the S6E3HA1 drives TE and keeps showing its last frame */
+	samsung,te-self-refresh;
 	status = "okay";
+};
+
+&pinctrl_2 {
+	lcd_te: lcd-te-pins {
+		samsung,pins = "gpj4-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
 };
 
 &mic {

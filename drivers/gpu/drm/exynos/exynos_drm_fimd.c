@@ -110,6 +110,7 @@ struct fimd_driver_data {
 	unsigned int has_dp_clk:1;
 	unsigned int has_hw_trigger:1;
 	unsigned int has_trigger_per_te:1;
+	unsigned int has_trigger_per_te_rgb:1;
 	unsigned int has_bgr_support:1;
 };
 
@@ -166,6 +167,7 @@ static struct fimd_driver_data exynos5420_fimd_driver_data = {
 	.has_vtsel = 1,
 	.has_mic_bypass = 1,
 	.has_dp_clk = 1,
+	.has_trigger_per_te_rgb = 1,
 	.has_bgr_support = 1,
 };
 
@@ -194,6 +196,11 @@ struct fimd_context {
 	atomic_t			win_updated;
 	atomic_t			triggering;
 	u32				clkdiv;
+
+	/* video-mode panel self refresh, frames gated by the panel's TE */
+	bool				psr;
+	spinlock_t			psr_lock;	/* TRIGCON vs suspended */
+	struct delayed_work		psr_work;
 
 	const struct fimd_driver_data *driver_data;
 	struct drm_encoder *encoder;
@@ -260,6 +267,58 @@ static inline void fimd_set_bits(struct fimd_context *ctx, u32 reg, u32 mask,
 	writel(val, ctx->regs + reg);
 }
 
+/*
+ * Video-mode panel self refresh (the vendor kernel's "VIDEO_PSR"): FIMD stays
+ * on the RGB interface but only starts a frame on the panel's TE pulse, and
+ * only while HWTRGMASK is set.  Each update sets it; after FIMD_PSR_IDLE_MS
+ * without updates and with no vblank user, it's cleared: FIMD stops reading
+ * memory, the DSI link drops to LP-11 and the panel shows the last frame from
+ * its own RAM.  Running per TE also locks the frame rate to the panel's.
+ */
+#define FIMD_PSR_IDLE_MS	100
+
+static void fimd_psr_set(struct fimd_context *ctx, bool run)
+{
+	void __iomem *trigcon = ctx->regs + ctx->driver_data->timing_base +
+				TRIGCON;
+	u32 val = readl(trigcon);
+
+	val &= ~(TRGMODE_ENABLE | SWTRGCMD_ENABLE | HWTRGMASK_ENABLE);
+	val |= HWTRIGEN_PER_ENABLE | HWTRGEN_ENABLE;
+	if (run)
+		val |= HWTRGMASK_ENABLE;
+	writel(val, trigcon);
+}
+
+static void fimd_psr_wake(struct fimd_context *ctx)
+{
+	unsigned long flags;
+
+	if (!ctx->psr)
+		return;
+
+	spin_lock_irqsave(&ctx->psr_lock, flags);
+	if (!ctx->suspended)
+		fimd_psr_set(ctx, true);
+	spin_unlock_irqrestore(&ctx->psr_lock, flags);
+
+	mod_delayed_work(system_wq, &ctx->psr_work,
+			 msecs_to_jiffies(FIMD_PSR_IDLE_MS));
+}
+
+static void fimd_psr_work(struct work_struct *work)
+{
+	struct fimd_context *ctx = container_of(to_delayed_work(work),
+						struct fimd_context, psr_work);
+	unsigned long flags;
+
+	spin_lock_irqsave(&ctx->psr_lock, flags);
+	/* a vblank user (page flip event, vsync wait) keeps frames going */
+	if (!ctx->suspended && !test_bit(0, &ctx->irq_flags))
+		fimd_psr_set(ctx, false);
+	spin_unlock_irqrestore(&ctx->psr_lock, flags);
+}
+
 static int fimd_enable_vblank(struct exynos_drm_crtc *crtc)
 {
 	struct fimd_context *ctx = crtc->ctx;
@@ -289,6 +348,8 @@ static int fimd_enable_vblank(struct exynos_drm_crtc *crtc)
 		writel(val, ctx->regs + VIDINTCON0);
 	}
 
+	fimd_psr_wake(ctx);
+
 	return 0;
 }
 
@@ -314,6 +375,10 @@ static void fimd_disable_vblank(struct exynos_drm_crtc *crtc)
 
 		writel(val, ctx->regs + VIDINTCON0);
 	}
+
+	if (ctx->psr)
+		mod_delayed_work(system_wq, &ctx->psr_work,
+				 msecs_to_jiffies(FIMD_PSR_IDLE_MS));
 }
 
 static void fimd_wait_for_vblank(struct exynos_drm_crtc *crtc)
@@ -324,6 +389,7 @@ static void fimd_wait_for_vblank(struct exynos_drm_crtc *crtc)
 		return;
 
 	atomic_set(&ctx->wait_vsync_event, 1);
+	fimd_psr_wake(ctx);
 
 	/*
 	 * wait for FIMD to signal VSYNC interrupt or return after
@@ -470,6 +536,10 @@ static void fimd_setup_trigger(struct fimd_context *ctx)
 	 * applies to RGB output, and the bootloader may leave the per-TE
 	 * hardware trigger set up; either one stops FIMD from sending frames.
 	 */
+	if (!ctx->i80_if && ctx->psr) {
+		fimd_psr_set(ctx, true);
+		return;
+	}
 	if (!ctx->i80_if) {
 		val &= ~(SWTRGCMD_ENABLE | HWTRGEN_ENABLE | HWTRGMASK_ENABLE |
 			 HWTRIGEN_PER_ENABLE);
@@ -839,6 +909,7 @@ static void fimd_atomic_flush(struct exynos_drm_crtc *crtc)
 	for (i = 0; i < WINDOWS_NR; i++)
 		fimd_shadow_protect_win(ctx, i, false);
 
+	fimd_psr_wake(ctx);
 	exynos_crtc_handle_event(crtc);
 }
 
@@ -971,6 +1042,7 @@ static void fimd_atomic_enable(struct exynos_drm_crtc *crtc)
 		fimd_enable_vblank(ctx->crtc);
 
 	fimd_commit(ctx->crtc);
+	fimd_psr_wake(ctx);
 }
 
 static void fimd_atomic_disable(struct exynos_drm_crtc *crtc)
@@ -994,6 +1066,15 @@ static void fimd_atomic_disable(struct exynos_drm_crtc *crtc)
 	fimd_disable_vblank(crtc);
 
 	writel(0, ctx->regs + VIDCON0);
+
+	if (ctx->psr) {
+		unsigned long flags;
+
+		cancel_delayed_work_sync(&ctx->psr_work);
+		spin_lock_irqsave(&ctx->psr_lock, flags);
+		ctx->suspended = true;
+		spin_unlock_irqrestore(&ctx->psr_lock, flags);
+	}
 
 	pm_runtime_put_sync(ctx->dev);
 	ctx->suspended = true;
@@ -1293,6 +1374,14 @@ static int fimd_probe(struct platform_device *pdev)
 	}
 
 	init_waitqueue_head(&ctx->wait_vsync_queue);
+
+	spin_lock_init(&ctx->psr_lock);
+	INIT_DELAYED_WORK(&ctx->psr_work, fimd_psr_work);
+	/* needs a video-mode panel that drives TE and holds its frame */
+	ctx->psr = !ctx->i80_if && ctx->driver_data->has_trigger_per_te_rgb &&
+		   of_property_read_bool(dev->of_node, "samsung,te-self-refresh");
+	if (ctx->psr)
+		dev_info(dev, "panel self refresh (TE-triggered frames)\n");
 	atomic_set(&ctx->wait_vsync_event, 0);
 
 	platform_set_drvdata(pdev, ctx);
