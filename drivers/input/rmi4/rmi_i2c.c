@@ -8,6 +8,7 @@
 #include <linux/rmi.h>
 #include <linux/of.h>
 #include <linux/delay.h>
+#include <linux/gpio/consumer.h>
 #include <linux/regulator/consumer.h>
 #include "rmi_driver.h"
 
@@ -39,6 +40,7 @@ struct rmi_i2c_xport {
 	size_t tx_buf_size;
 
 	struct regulator_bulk_data supplies[2];
+	struct gpio_desc *reset_gpio;
 	u32 startup_delay;
 };
 
@@ -229,6 +231,13 @@ static int rmi_i2c_probe(struct i2c_client *client)
 
 	rmi_i2c->supplies[0].supply = "vdd";
 	rmi_i2c->supplies[1].supply = "vio";
+	/* optional; held in reset until the supplies are up */
+	rmi_i2c->reset_gpio = devm_gpiod_get_optional(&client->dev, "reset",
+						      GPIOD_OUT_HIGH);
+	if (IS_ERR(rmi_i2c->reset_gpio))
+		return dev_err_probe(&client->dev, PTR_ERR(rmi_i2c->reset_gpio),
+				     "failed to get reset gpio\n");
+
 	error = devm_regulator_bulk_get(&client->dev,
 					 ARRAY_SIZE(rmi_i2c->supplies),
 					 rmi_i2c->supplies);
@@ -245,6 +254,11 @@ static int rmi_i2c_probe(struct i2c_client *client)
 					  rmi_i2c);
 	if (error)
 		return error;
+
+	if (rmi_i2c->reset_gpio) {
+		usleep_range(1000, 2000);
+		gpiod_set_value_cansleep(rmi_i2c->reset_gpio, 0);
+	}
 
 	of_property_read_u32(client->dev.of_node, "syna,startup-delay-ms",
 			     &rmi_i2c->startup_delay);
