@@ -89,15 +89,56 @@
 
 #define MIC_BS_SIZE_2D(x)	((x) & 0x3fff)
 
-static const char *const clk_names[] = { "pclk_mic0", "sclk_rgb_vclk_to_mic0" };
-#define NUM_CLKS		ARRAY_SIZE(clk_names)
+#define MAX_CLKS		2
+
+/*
+ * Vendor encoder parameters for the Exynos5420 MIC (W 2, M 0, S 0x18, B 0;
+ * EB 0x10, EG 0x08, ER 0x08, Y 0x02).
+ */
+#define EXYNOS5420_MIC_CORE_PARA_0	0x02001800
+#define EXYNOS5420_MIC_CORE_PARA_1	0x10080802
+
+struct exynos_mic_data {
+	const char *const *clk_names;
+	unsigned int num_clks;
+	/* DSD_CFG_MUX path selection in the DISP syscon (Exynos5433) */
+	bool has_path_mux;
+	/*
+	 * Video mode: keep the 2D output line period equal to the input one
+	 * (the bandwidth saved by compression goes into the front porch), as
+	 * the Exynos5420 vendor driver does, and program the 3D timings and
+	 * encoder parameters explicitly.
+	 */
+	bool full_line_period;
+	bool set_core_para;
+};
+
+static const char *const exynos5433_mic_clk_names[] = {
+	"pclk_mic0", "sclk_rgb_vclk_to_mic0"
+};
+
+static const struct exynos_mic_data exynos5433_mic_data = {
+	.clk_names = exynos5433_mic_clk_names,
+	.num_clks = ARRAY_SIZE(exynos5433_mic_clk_names),
+	.has_path_mux = true,
+};
+
+/*
+ * On Exynos5420 the FIMD driver selects the MIC path (DISP1BLK_CFG[11])
+ * and the MIC runs from the DISP1 block clocks.
+ */
+static const struct exynos_mic_data exynos5420_mic_data = {
+	.full_line_period = true,
+	.set_core_para = true,
+};
 static DEFINE_MUTEX(mic_mutex);
 
 struct exynos_mic {
 	struct device *dev;
 	void __iomem *reg;
 	struct regmap *sysreg;
-	struct clk *clks[NUM_CLKS];
+	const struct exynos_mic_data *data;
+	struct clk *clks[MAX_CLKS];
 
 	bool i80_mode;
 	struct videomode vm;
@@ -110,6 +151,9 @@ static void mic_set_path(struct exynos_mic *mic, bool enable)
 {
 	int ret;
 	unsigned int val;
+
+	if (!mic->data->has_path_mux)
+		return;
 
 	ret = regmap_read(mic->sysreg, DSD_CFG_MUX, &val);
 	if (ret) {
@@ -193,11 +237,27 @@ static void mic_set_output_timing(struct exynos_mic *mic)
 	u32 reg, bs_size_2d;
 
 	DRM_DEV_DEBUG(mic->dev, "w: %u, h: %u\n", vm.hactive, vm.vactive);
-	bs_size_2d = ((vm.hactive >> 2) << 1) + (vm.vactive % 4);
+	bs_size_2d = ((vm.hactive >> 2) << 1) + (vm.hactive % 4);
 	reg = MIC_BS_SIZE_2D(bs_size_2d);
 	writel(reg, mic->reg + MIC_2D_OUTPUT_TIMING_2);
 
-	if (!mic->i80_mode) {
+	if (!mic->i80_mode && mic->data->full_line_period) {
+		u32 hfp_2d = vm.hfront_porch + bs_size_2d;
+
+		reg = MIC_H_PULSE_WIDTH_2D(vm.hsync_len) +
+			MIC_H_PERIOD_PIXEL_2D(vm.hsync_len + vm.hback_porch +
+					      bs_size_2d + hfp_2d);
+		writel(reg, mic->reg + MIC_2D_OUTPUT_TIMING_0);
+		writel(reg, mic->reg + MIC_3D_OUTPUT_TIMING_0);
+
+		reg = MIC_HBP_SIZE_2D(vm.hback_porch) +
+			MIC_H_PERIOD_PIXEL_2D(hfp_2d);
+		writel(reg, mic->reg + MIC_2D_OUTPUT_TIMING_1);
+		writel(reg, mic->reg + MIC_3D_OUTPUT_TIMING_1);
+
+		writel(MIC_BS_SIZE_2D(bs_size_2d),
+		       mic->reg + MIC_3D_OUTPUT_TIMING_2);
+	} else if (!mic->i80_mode) {
 		reg = MIC_H_PULSE_WIDTH_2D(vm.hsync_len) +
 			MIC_H_PERIOD_PIXEL_2D(vm.hsync_len + bs_size_2d +
 					vm.hback_porch + vm.hfront_porch);
@@ -282,6 +342,10 @@ static void mic_pre_enable(struct drm_bridge *bridge)
 		mic_set_porch_timing(mic);
 	mic_set_img_size(mic);
 	mic_set_output_timing(mic);
+	if (mic->data->set_core_para) {
+		writel(EXYNOS5420_MIC_CORE_PARA_0, mic->reg + MIC_CORE_PARA_0);
+		writel(EXYNOS5420_MIC_CORE_PARA_1, mic->reg + MIC_CORE_PARA_1);
+	}
 	mic_set_reg_on(mic, 1);
 	mic->enabled = 1;
 	mutex_unlock(&mic_mutex);
@@ -345,7 +409,7 @@ static int exynos_mic_suspend(struct device *dev)
 	struct exynos_mic *mic = dev_get_drvdata(dev);
 	int i;
 
-	for (i = NUM_CLKS - 1; i > -1; i--)
+	for (i = mic->data->num_clks - 1; i > -1; i--)
 		clk_disable_unprepare(mic->clks[i]);
 
 	return 0;
@@ -356,11 +420,11 @@ static int exynos_mic_resume(struct device *dev)
 	struct exynos_mic *mic = dev_get_drvdata(dev);
 	int ret, i;
 
-	for (i = 0; i < NUM_CLKS; i++) {
+	for (i = 0; i < mic->data->num_clks; i++) {
 		ret = clk_prepare_enable(mic->clks[i]);
 		if (ret < 0) {
 			DRM_DEV_ERROR(dev, "Failed to enable clock (%s)\n",
-				      clk_names[i]);
+				      mic->data->clk_names[i]);
 			while (--i > -1)
 				clk_disable_unprepare(mic->clks[i]);
 			return ret;
@@ -388,6 +452,7 @@ static int exynos_mic_probe(struct platform_device *pdev)
 	}
 
 	mic->dev = dev;
+	mic->data = of_device_get_match_data(dev);
 
 	ret = of_address_to_resource(dev->of_node, 0, &res);
 	if (ret) {
@@ -401,19 +466,21 @@ static int exynos_mic_probe(struct platform_device *pdev)
 		goto err;
 	}
 
-	mic->sysreg = syscon_regmap_lookup_by_phandle(dev->of_node,
+	if (mic->data->has_path_mux) {
+		mic->sysreg = syscon_regmap_lookup_by_phandle(dev->of_node,
 							"samsung,disp-syscon");
-	if (IS_ERR(mic->sysreg)) {
-		DRM_DEV_ERROR(dev, "mic: Failed to get system register.\n");
-		ret = PTR_ERR(mic->sysreg);
-		goto err;
+		if (IS_ERR(mic->sysreg)) {
+			DRM_DEV_ERROR(dev, "mic: Failed to get system register.\n");
+			ret = PTR_ERR(mic->sysreg);
+			goto err;
+		}
 	}
 
-	for (i = 0; i < NUM_CLKS; i++) {
-		mic->clks[i] = devm_clk_get(dev, clk_names[i]);
+	for (i = 0; i < mic->data->num_clks; i++) {
+		mic->clks[i] = devm_clk_get(dev, mic->data->clk_names[i]);
 		if (IS_ERR(mic->clks[i])) {
 			DRM_DEV_ERROR(dev, "mic: Failed to get clock (%s)\n",
-				      clk_names[i]);
+				      mic->data->clk_names[i]);
 			ret = PTR_ERR(mic->clks[i]);
 			goto err;
 		}
@@ -450,7 +517,8 @@ static void exynos_mic_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id exynos_mic_of_match[] = {
-	{ .compatible = "samsung,exynos5433-mic" },
+	{ .compatible = "samsung,exynos5420-mic", .data = &exynos5420_mic_data },
+	{ .compatible = "samsung,exynos5433-mic", .data = &exynos5433_mic_data },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, exynos_mic_of_match);

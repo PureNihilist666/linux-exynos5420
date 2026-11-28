@@ -85,7 +85,7 @@ config DRM_EXYNOS_HDMI
 
 config DRM_EXYNOS_MIC
 	bool "Mobile Image Compressor"
-	depends on DRM_EXYNOS5433_DECON
+	depends on DRM_EXYNOS5433_DECON || DRM_EXYNOS_FIMD
 	help
 	  Choose this option if you want to use Exynos MIC for DRM.
 
