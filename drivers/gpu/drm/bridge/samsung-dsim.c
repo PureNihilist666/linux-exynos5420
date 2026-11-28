@@ -2310,17 +2310,6 @@ int samsung_dsim_probe(struct platform_device *pdev)
 					      "samsung,exynos5420-mic");
 		dsi->mic_mode = mic && of_device_is_available(mic);
 		of_node_put(mic);
-
-		/*
-		 * The MIC bridge sits in front of the DSIM.  It must be set up
-		 * before the DSIM sends anything: with the MIC left at its
-		 * reset values, the DSIM reports commands as sent but the panel
-		 * never receives them.  The panel usually asks for the DSIM to
-		 * be pre-enabled first (prepare_prev_first), which on its own
-		 * would pre-enable the MIC last, after the panel's init.
-		 */
-		if (dsi->mic_mode)
-			dsi->bridge.pre_enable_prev_first = true;
 	}
 
 	dsi->supplies[0].supply = "vddcore";
