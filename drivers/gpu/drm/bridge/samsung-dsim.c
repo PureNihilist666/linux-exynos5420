@@ -1676,6 +1676,12 @@ static int samsung_dsim_transfer(struct samsung_dsim *dsi,
 		samsung_dsim_remove_transfer(dsi, xfer);
 		dev_err(dsi->dev, "xfer timed out: %*ph %*ph\n", 4, pkt->header,
 			(int)pkt->payload_length, pkt->payload);
+		dev_err(dsi->dev,
+			"  status %08x intsrc %08x intmsk %08x fifoctrl %08x\n",
+			samsung_dsim_read(dsi, DSIM_STATUS_REG),
+			samsung_dsim_read(dsi, DSIM_INTSRC_REG),
+			samsung_dsim_read(dsi, DSIM_INTMSK_REG),
+			samsung_dsim_read(dsi, DSIM_FIFOCTRL_REG));
 		return -ETIMEDOUT;
 	}
 
