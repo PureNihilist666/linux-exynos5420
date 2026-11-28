@@ -180,12 +180,17 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 
 	s6e3ha1_test_key_off(&dsi_ctx);
 
-	/*
-	 * No panel ID read for now: on this host a read (bus turnaround)
-	 * leaves the DSI transmitter stalled, and every later command, the
-	 * display-on included, stays queued (tests 3e-3h).
-	 * TODO: fix BTA, then read the ID and MTP calibration data.
-	 */
+	/* panel ID (SBOOT reports it as lcdtype=0x411103); non-fatal */
+	if (!dsi_ctx.accum_err) {
+		u8 id[3];
+		int ret = mipi_dsi_dcs_read(ctx->dsi, MIPI_DCS_GET_DISPLAY_ID,
+					    id, sizeof(id));
+		if (ret == sizeof(id))
+			dev_info(dev, "panel id %02x %02x %02x\n",
+				 id[0], id[1], id[2]);
+		else
+			dev_warn(dev, "failed to read panel id: %d\n", ret);
+	}
 
 	if (dsi_ctx.accum_err)
 		dev_err(dev, "panel init failed: %d\n", dsi_ctx.accum_err);

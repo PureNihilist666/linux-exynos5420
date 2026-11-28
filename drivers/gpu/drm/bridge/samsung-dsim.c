@@ -1620,13 +1620,6 @@ static bool samsung_dsim_transfer_finish(struct samsung_dsim *dsi)
 	if (!xfer->rx_len)
 		xfer->result = 0;
 
-	/* TEMPORARY bring-up trace: lane state after each command */
-	dev_info(dsi->dev, "xfer %02x %02x done, status %08x\n",
-		 xfer->packet.header[0],
-		 xfer->packet.payload_length ? xfer->packet.payload[0] :
-					       xfer->packet.header[1],
-		 samsung_dsim_read(dsi, DSIM_STATUS_REG));
-
 	complete(&xfer->completed);
 
 	return start;
