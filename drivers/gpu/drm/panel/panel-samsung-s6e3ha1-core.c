@@ -15,9 +15,11 @@
  * panel runs on the default gamma it loads after reset.
  */
 
+#include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
 
@@ -26,6 +28,8 @@
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_panel.h>
+
+#include "panel-samsung-s6e3ha1.h"
 
 struct s6e3ha1 {
 	struct drm_panel panel;
@@ -40,6 +44,12 @@ struct s6e3ha1 {
 	u8 id[3];
 	u8 mtp[87];		/* C8h: gamma offsets, HBM ELVSS, manufacture date */
 	u8 elvss[21];		/* B6h: ELVSS, last byte = non-HBM ELVSS setting */
+
+	/* brightness: per-level gamma/AID/ELVSS built from the calibration */
+	bool levels_valid;
+	struct s6e3ha1_level levels[S6E3HA1_LEVELS];
+	struct mutex lock;	/* enabled + DSI writes from the backlight */
+	bool enabled;
 };
 
 static inline struct s6e3ha1 *to_s6e3ha1(struct drm_panel *panel)
@@ -157,6 +167,12 @@ static void s6e3ha1_read_calibration(struct s6e3ha1 *ctx)
 	}
 
 	ctx->calib_valid = true;
+	ret = s6e3ha1_dimming_build(ctx->mtp, ctx->levels);
+	if (ret)
+		dev_warn(dev, "failed to build the brightness tables: %d\n", ret);
+	else
+		ctx->levels_valid = true;
+
 	dev_info(dev, "panel id %02x %02x %02x, manufactured %02x%02x\n",
 		 ctx->id[0], ctx->id[1], ctx->id[2], ctx->mtp[40], ctx->mtp[41]);
 	print_hex_dump(KERN_INFO, "s6e3ha1 mtp: ", DUMP_PREFIX_OFFSET, 16, 1,
@@ -164,6 +180,82 @@ static void s6e3ha1_read_calibration(struct s6e3ha1 *ctx)
 	print_hex_dump(KERN_INFO, "s6e3ha1 elvss: ", DUMP_PREFIX_OFFSET, 16, 1,
 		       ctx->elvss, sizeof(ctx->elvss), false);
 }
+
+/*
+ * Backlight 0..255 to a level, as the vendor driver maps it: a table up to
+ * 30, then linear in nits up to 300 nit.  The 400 nit (HBM) level is not
+ * reachable from here.
+ */
+#define S6E3HA1_MAX_BRIGHTNESS		255
+#define S6E3HA1_DEFAULT_BRIGHTNESS	135
+#define S6E3HA1_LINEAR_MIN		30
+
+static const u8 s6e3ha1_low_levels[S6E3HA1_LINEAR_MIN] = {
+	0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+	13, 14, 15, 15, 16, 17, 18, 19, 19, 20, 21, 22, 22, 23, 24,
+};
+
+static int s6e3ha1_brightness_level(const struct s6e3ha1 *ctx, int b)
+{
+	int nits, i;
+
+	if (b < S6E3HA1_LINEAR_MIN)
+		return s6e3ha1_low_levels[b];
+
+	nits = (b - S6E3HA1_LINEAR_MIN) * (300 - S6E3HA1_LINEAR_MIN) /
+	       (S6E3HA1_MAX_BRIGHTNESS - S6E3HA1_LINEAR_MIN) + S6E3HA1_LINEAR_MIN;
+	for (i = 0; i < S6E3HA1_HBM_LEVEL - 1; i++)
+		if (ctx->levels[i].nits >= nits)
+			break;
+	return i;
+}
+
+/* the vendor update_brightness() sequence, ACL off, 25 degrees C */
+static void s6e3ha1_write_level(struct s6e3ha1 *ctx,
+				struct mipi_dsi_multi_context *dsi_ctx, int lvl)
+{
+	const struct s6e3ha1_level *l = &ctx->levels[lvl];
+	u8 ca[1 + S6E3HA1_CA_LEN] = { 0xca };
+	u8 hbm_elvss = lvl == S6E3HA1_HBM_LEVEL ? ctx->mtp[39] : ctx->elvss[20];
+
+	memcpy(&ca[1], l->ca, S6E3HA1_CA_LEN);
+
+	s6e3ha1_seq(dsi_ctx, 0xf0, 0x5a, 0x5a);
+	mipi_dsi_dcs_write_buffer_multi(dsi_ctx, ca, sizeof(ca));
+	mipi_dsi_dcs_write_var_seq_multi(dsi_ctx, 0xb2, l->aor[0], l->aor[1]);	/* AID */
+	mipi_dsi_dcs_write_var_seq_multi(dsi_ctx, 0xb6, 0x9c, l->elvss);	/* MPS, ELVSS */
+	s6e3ha1_seq(dsi_ctx, 0xb0, 0x14);			/* 21st param: */
+	mipi_dsi_dcs_write_var_seq_multi(dsi_ctx, 0xb6, hbm_elvss);		/* HBM ELVSS */
+	s6e3ha1_seq(dsi_ctx, 0x55, 0x00);			/* ACL off */
+	s6e3ha1_seq(dsi_ctx, 0xb5, 0x41);			/* OPR average */
+	s6e3ha1_seq(dsi_ctx, 0xb0, 0x05);			/* 6th param: */
+	s6e3ha1_seq(dsi_ctx, 0xb8, 0x19);			/* TSET, 25 C */
+	s6e3ha1_seq(dsi_ctx, 0xf7, 0x03);			/* gamma update */
+	s6e3ha1_seq(dsi_ctx, 0xf7, 0x00);
+	s6e3ha1_seq(dsi_ctx, 0xf0, 0xa5, 0xa5);
+}
+
+static int s6e3ha1_bl_update_status(struct backlight_device *bl)
+{
+	struct s6e3ha1 *ctx = bl_get_data(bl);
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+	int lvl;
+
+	mutex_lock(&ctx->lock);
+	if (ctx->enabled && ctx->levels_valid && !backlight_is_blank(bl)) {
+		lvl = s6e3ha1_brightness_level(ctx, backlight_get_brightness(bl));
+		s6e3ha1_write_level(ctx, &dsi_ctx, lvl);
+		dev_dbg(&ctx->dsi->dev, "brightness %d: %u nit\n",
+			backlight_get_brightness(bl), ctx->levels[lvl].nits);
+	}
+	mutex_unlock(&ctx->lock);
+
+	return dsi_ctx.accum_err;
+}
+
+static const struct backlight_ops s6e3ha1_bl_ops = {
+	.update_status = s6e3ha1_bl_update_status,
+};
 
 static int s6e3ha1_init(struct s6e3ha1 *ctx)
 {
@@ -186,8 +278,6 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 	s6e3ha1_seq(&dsi_ctx, 0xb0, 0x20);	/* global param: 33rd */
 	s6e3ha1_seq(&dsi_ctx, 0xfe, 0x08);	/* POC setting */
 	s6e3ha1_seq(&dsi_ctx, 0xff, 0x00, 0x00, 0x00, 0x08); /* setup margin */
-
-	/* TODO: gamma / AID / ELVSS / ACL from MTP calibration (brightness) */
 
 	/* the calibration registers need test key F0 unlocked */
 	if (!dsi_ctx.accum_err && !ctx->calib_valid)
@@ -233,6 +323,11 @@ static int s6e3ha1_enable(struct drm_panel *panel)
 	if (!dsi_ctx.accum_err)
 		dev_info(&ctx->dsi->dev, "display on\n");
 
+	/* drm_panel_enable() then calls backlight_enable(): brightness */
+	mutex_lock(&ctx->lock);
+	ctx->enabled = !dsi_ctx.accum_err;
+	mutex_unlock(&ctx->lock);
+
 	return dsi_ctx.accum_err;
 }
 
@@ -240,6 +335,10 @@ static int s6e3ha1_disable(struct drm_panel *panel)
 {
 	struct s6e3ha1 *ctx = to_s6e3ha1(panel);
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+
+	mutex_lock(&ctx->lock);
+	ctx->enabled = false;
+	mutex_unlock(&ctx->lock);
 
 	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
 	mipi_dsi_msleep(&dsi_ctx, 10);
@@ -313,6 +412,22 @@ static int s6e3ha1_probe(struct mipi_dsi_device *dsi)
 
 	ctx->dsi = dsi;
 	mipi_dsi_set_drvdata(dsi, ctx);
+
+	ret = devm_mutex_init(dev, &ctx->lock);
+	if (ret)
+		return ret;
+
+	ctx->panel.backlight =
+		devm_backlight_device_register(dev, dev_name(dev), dev, ctx,
+					       &s6e3ha1_bl_ops,
+					       &(const struct backlight_properties) {
+						.type = BACKLIGHT_RAW,
+						.brightness = S6E3HA1_DEFAULT_BRIGHTNESS,
+						.max_brightness = S6E3HA1_MAX_BRIGHTNESS,
+					       });
+	if (IS_ERR(ctx->panel.backlight))
+		return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
+				     "failed to register backlight\n");
 
 	ctx->vdd3 = devm_regulator_get(dev, "vdd3");
 	if (IS_ERR(ctx->vdd3))

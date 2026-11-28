@@ -809,6 +809,7 @@ config DRM_PANEL_SAMSUNG_S6D7AA0
 
 config DRM_PANEL_SAMSUNG_S6E3HA1
 	tristate "Samsung S6E3HA1 DSI video mode panel"
+	depends on BACKLIGHT_CLASS_DEVICE
 	depends on GPIOLIB
 	depends on OF
 	depends on DRM_MIPI_DSI
