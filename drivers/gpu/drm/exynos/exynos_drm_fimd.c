@@ -465,6 +465,18 @@ static void fimd_setup_trigger(struct fimd_context *ctx)
 
 	val &= ~(TRGMODE_ENABLE);
 
+	/*
+	 * RGB (video) interface: run free.  On Exynos5420 TRGMODE also
+	 * applies to RGB output, and the bootloader may leave the per-TE
+	 * hardware trigger set up; either one stops FIMD from sending frames.
+	 */
+	if (!ctx->i80_if) {
+		val &= ~(SWTRGCMD_ENABLE | HWTRGEN_ENABLE | HWTRGMASK_ENABLE |
+			 HWTRIGEN_PER_ENABLE);
+		writel(val, timing_base + TRIGCON);
+		return;
+	}
+
 	if (trg_type == I80_HW_TRG) {
 		if (ctx->driver_data->has_hw_trigger)
 			val |= HWTRGEN_ENABLE | HWTRGMASK_ENABLE;
