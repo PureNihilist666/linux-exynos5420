@@ -156,9 +156,6 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 	struct device *dev = &ctx->dsi->dev;
-	u8 id[3];
-	int ret;
-
 	s6e3ha1_test_key_on(&dsi_ctx);
 	/*
 	 * TE on (35 00), sent by the vendor driver here, is left out for now:
@@ -184,19 +181,11 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 	s6e3ha1_test_key_off(&dsi_ctx);
 
 	/*
-	 * Read the ID last: a read needs a bus turnaround, and if the panel
-	 * does not answer one the data lane stays stuck and every later
-	 * command fails too.  Not fatal.
+	 * No panel ID read for now: on this host a read (bus turnaround)
+	 * leaves the DSI transmitter stalled, and every later command, the
+	 * display-on included, stays queued (tests 3e-3h).
+	 * TODO: fix BTA, then read the ID and MTP calibration data.
 	 */
-	if (!dsi_ctx.accum_err) {
-		ret = mipi_dsi_dcs_read(ctx->dsi, MIPI_DCS_GET_DISPLAY_ID, id,
-					sizeof(id));
-		if (ret == sizeof(id))
-			dev_info(dev, "panel id %02x %02x %02x\n",
-				 id[0], id[1], id[2]);
-		else
-			dev_warn(dev, "failed to read panel id: %d\n", ret);
-	}
 
 	if (dsi_ctx.accum_err)
 		dev_err(dev, "panel init failed: %d\n", dsi_ctx.accum_err);
