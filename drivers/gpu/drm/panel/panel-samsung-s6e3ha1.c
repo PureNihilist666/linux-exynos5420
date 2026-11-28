@@ -41,25 +41,64 @@ static inline struct s6e3ha1 *to_s6e3ha1(struct drm_panel *panel)
 	return container_of(panel, struct s6e3ha1, panel);
 }
 
+/*
+ * The vendor driver retries every command up to 5 times, 17 ms apart
+ * ("MIPI timeout for PSR"): the panel sometimes misses one while it
+ * comes up.  Same here, on top of the multi-context error accumulation.
+ */
+#define S6E3HA1_TRIES	5
+
+static void s6e3ha1_write(struct mipi_dsi_multi_context *ctx,
+			  const u8 *seq, size_t len)
+{
+	struct device *dev = &ctx->dsi->dev;
+	ssize_t ret = 0;
+	int i;
+
+	if (ctx->accum_err)
+		return;
+
+	for (i = 0; i < S6E3HA1_TRIES; i++) {
+		ret = mipi_dsi_dcs_write_buffer(ctx->dsi, seq, len);
+		if (ret >= 0)
+			break;
+		msleep(17);
+	}
+
+	if (ret < 0) {
+		dev_err(dev, "command %02x failed after %d tries: %zd\n",
+			seq[0], S6E3HA1_TRIES, ret);
+		ctx->accum_err = ret;
+	} else if (i) {
+		dev_warn(dev, "command %02x needed %d tries\n", seq[0], i + 1);
+	}
+}
+
+#define s6e3ha1_seq(ctx, seq...)					\
+	do {								\
+		static const u8 d[] = { seq };				\
+		s6e3ha1_write(ctx, d, ARRAY_SIZE(d));			\
+	} while (0)
+
 /* Level-2 / level-3 "test key" commands unlock the vendor registers. */
 #define s6e3ha1_test_key_on(ctx)					\
 	do {								\
-		mipi_dsi_dcs_write_seq_multi(ctx, 0xf0, 0x5a, 0x5a);	\
-		mipi_dsi_dcs_write_seq_multi(ctx, 0xfc, 0x5a, 0x5a);	\
+		s6e3ha1_seq(ctx, 0xf0, 0x5a, 0x5a);			\
+		s6e3ha1_seq(ctx, 0xfc, 0x5a, 0x5a);			\
 	} while (0)
 
 #define s6e3ha1_test_key_off(ctx)					\
 	do {								\
-		mipi_dsi_dcs_write_seq_multi(ctx, 0xfc, 0xa5, 0xa5);	\
-		mipi_dsi_dcs_write_seq_multi(ctx, 0xf0, 0xa5, 0xa5);	\
+		s6e3ha1_seq(ctx, 0xfc, 0xa5, 0xa5);			\
+		s6e3ha1_seq(ctx, 0xf0, 0xa5, 0xa5);			\
 	} while (0)
 
 /* Single DSI link, MIC-compressed input, panel self refresh on. */
 #define s6e3ha1_interface_setup(ctx)					\
 	do {								\
-		mipi_dsi_dcs_write_seq_multi(ctx, 0xf2, 0x07, 0x48);	\
-		mipi_dsi_dcs_write_seq_multi(ctx, 0xf9, 0x09);		\
-		mipi_dsi_dcs_write_seq_multi(ctx, 0xb9, 0x08);		\
+		s6e3ha1_seq(ctx, 0xf2, 0x07, 0x48);			\
+		s6e3ha1_seq(ctx, 0xf9, 0x09);				\
+		s6e3ha1_seq(ctx, 0xb9, 0x08);				\
 	} while (0)
 
 static int s6e3ha1_power_on(struct s6e3ha1 *ctx)
@@ -121,20 +160,20 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 	int ret;
 
 	s6e3ha1_test_key_on(&dsi_ctx);
-	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
+	s6e3ha1_seq(&dsi_ctx, MIPI_DCS_SET_TEAR_ON, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
 	s6e3ha1_interface_setup(&dsi_ctx);
 
-	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
+	s6e3ha1_seq(&dsi_ctx, MIPI_DCS_EXIT_SLEEP_MODE);
 	mipi_dsi_msleep(&dsi_ctx, 120);
 
 	/* the vendor driver repeats the interface setup after sleep out */
 	s6e3ha1_interface_setup(&dsi_ctx);
 
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbd, 0x85);	/* touch hsync on */
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc0, 0x00, 0x0f, 0xd8, 0xd8); /* pentile */
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x20);	/* global param: 33rd */
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfe, 0x08);	/* POC setting */
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x00, 0x00, 0x00, 0x08); /* setup margin */
+	s6e3ha1_seq(&dsi_ctx, 0xbd, 0x85);	/* touch hsync on */
+	s6e3ha1_seq(&dsi_ctx, 0xc0, 0x00, 0x0f, 0xd8, 0xd8); /* pentile */
+	s6e3ha1_seq(&dsi_ctx, 0xb0, 0x20);	/* global param: 33rd */
+	s6e3ha1_seq(&dsi_ctx, 0xfe, 0x08);	/* POC setting */
+	s6e3ha1_seq(&dsi_ctx, 0xff, 0x00, 0x00, 0x00, 0x08); /* setup margin */
 
 	/* TODO: gamma / AID / ELVSS / ACL from MTP calibration (brightness) */
 
@@ -188,7 +227,7 @@ static int s6e3ha1_enable(struct drm_panel *panel)
 
 	/* the video stream is running now; give the panel one frame */
 	mipi_dsi_msleep(&dsi_ctx, 16);
-	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
+	s6e3ha1_seq(&dsi_ctx, MIPI_DCS_SET_DISPLAY_ON);
 
 	if (!dsi_ctx.accum_err)
 		dev_info(&ctx->dsi->dev, "display on\n");
