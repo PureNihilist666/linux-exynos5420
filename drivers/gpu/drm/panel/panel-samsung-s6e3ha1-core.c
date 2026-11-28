@@ -173,11 +173,11 @@ static void s6e3ha1_read_calibration(struct s6e3ha1 *ctx)
 	else
 		ctx->levels_valid = true;
 
-	dev_info(dev, "panel id %02x %02x %02x, manufactured %02x%02x\n",
+	dev_dbg(dev, "panel id %02x %02x %02x, manufactured %02x%02x\n",
 		 ctx->id[0], ctx->id[1], ctx->id[2], ctx->mtp[40], ctx->mtp[41]);
-	print_hex_dump(KERN_INFO, "s6e3ha1 mtp: ", DUMP_PREFIX_OFFSET, 16, 1,
+	print_hex_dump_debug("s6e3ha1 mtp: ", DUMP_PREFIX_OFFSET, 16, 1,
 		       ctx->mtp, sizeof(ctx->mtp), false);
-	print_hex_dump(KERN_INFO, "s6e3ha1 elvss: ", DUMP_PREFIX_OFFSET, 16, 1,
+	print_hex_dump_debug("s6e3ha1 elvss: ", DUMP_PREFIX_OFFSET, 16, 1,
 		       ctx->elvss, sizeof(ctx->elvss), false);
 }
 
@@ -288,7 +288,7 @@ static int s6e3ha1_init(struct s6e3ha1 *ctx)
 	if (dsi_ctx.accum_err)
 		dev_err(dev, "panel init failed: %d\n", dsi_ctx.accum_err);
 	else
-		dev_info(dev, "panel init done\n");
+		dev_dbg(dev, "panel init done\n");
 
 	return dsi_ctx.accum_err;
 }
@@ -321,7 +321,7 @@ static int s6e3ha1_enable(struct drm_panel *panel)
 	s6e3ha1_seq(&dsi_ctx, MIPI_DCS_SET_DISPLAY_ON);
 
 	if (!dsi_ctx.accum_err)
-		dev_info(&ctx->dsi->dev, "display on\n");
+		dev_dbg(&ctx->dsi->dev, "display on\n");
 
 	/* drm_panel_enable() then calls backlight_enable(): brightness */
 	mutex_lock(&ctx->lock);

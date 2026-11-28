@@ -1280,7 +1280,7 @@ static void samsung_dsim_set_mic_display_mode(struct samsung_dsim *dsi)
 	writel(bs_size, dsi->reg_base + DSIM_MIC_ON_H_REG);
 	writel(hfp + bs_size, dsi->reg_base + DSIM_MIC_ON_HFP_REG);
 
-	dev_info(dsi->dev, "MIC mode: %ux%u, bit stream %u px/line\n",
+	dev_dbg(dsi->dev, "MIC mode: %ux%u, bit stream %u px/line\n",
 		 m->hdisplay, m->vdisplay, bs_size);
 }
 
@@ -1627,34 +1627,9 @@ static bool samsung_dsim_transfer_finish(struct samsung_dsim *dsi)
 
 	if (!xfer->rx_len)
 		xfer->result = 0;
-
 	complete(&xfer->completed);
 
 	return start;
-}
-
-/*
- * After a timed-out command the vendor driver re-initialises the SFR FIFO
- * pointers, so the stuck packet does not stay queued in front of the
- * retry.  Also pulse FORCE_STOP_STATE to put the lanes back into LP-11.
- */
-static void samsung_dsim_recover(struct samsung_dsim *dsi)
-{
-	u32 reg;
-
-	reg = samsung_dsim_read(dsi, DSIM_FIFOCTRL_REG);
-	samsung_dsim_write(dsi, DSIM_FIFOCTRL_REG, reg & ~DSIM_SFR_FIFO);
-	usleep_range(10000, 12000);
-	samsung_dsim_write(dsi, DSIM_FIFOCTRL_REG, reg | DSIM_SFR_FIFO);
-
-	reg = samsung_dsim_read(dsi, DSIM_ESCMODE_REG);
-	samsung_dsim_write(dsi, DSIM_ESCMODE_REG, reg | DSIM_FORCE_STOP_STATE);
-	usleep_range(1000, 2000);
-	samsung_dsim_write(dsi, DSIM_ESCMODE_REG, reg & ~DSIM_FORCE_STOP_STATE);
-
-	dev_err(dsi->dev, "  after recovery: status %08x fifoctrl %08x\n",
-		samsung_dsim_read(dsi, DSIM_STATUS_REG),
-		samsung_dsim_read(dsi, DSIM_FIFOCTRL_REG));
 }
 
 static void samsung_dsim_remove_transfer(struct samsung_dsim *dsi,
@@ -1710,13 +1685,6 @@ static int samsung_dsim_transfer(struct samsung_dsim *dsi,
 		samsung_dsim_remove_transfer(dsi, xfer);
 		dev_err(dsi->dev, "xfer timed out: %*ph %*ph\n", 4, pkt->header,
 			(int)pkt->payload_length, pkt->payload);
-		dev_err(dsi->dev,
-			"  status %08x intsrc %08x intmsk %08x fifoctrl %08x\n",
-			samsung_dsim_read(dsi, DSIM_STATUS_REG),
-			samsung_dsim_read(dsi, DSIM_INTSRC_REG),
-			samsung_dsim_read(dsi, DSIM_INTMSK_REG),
-			samsung_dsim_read(dsi, DSIM_FIFOCTRL_REG));
-		samsung_dsim_recover(dsi);
 		return -ETIMEDOUT;
 	}
 
