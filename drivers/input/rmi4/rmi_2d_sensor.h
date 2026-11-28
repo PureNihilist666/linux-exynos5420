@@ -70,6 +70,11 @@ struct rmi_2d_sensor {
 	enum rmi_reg_state dribble;
 	enum rmi_reg_state palm_detect;
 
+	/* palm suppression (off unless syna,palm-radius / palm-min-size) */
+	u32 palm_radius;
+	u32 palm_min_size;
+	unsigned long palm_slots;	/* contacts treated as palm */
+
 	/* double tap to wake (off by default, sysfs double_tap_wake) */
 	bool tap_wake;
 	unsigned long down_slots;	/* slots with a contact */
@@ -95,6 +100,8 @@ void rmi_2d_sensor_abs_report(struct rmi_2d_sensor *sensor,
 void rmi_2d_sensor_rel_report(struct rmi_2d_sensor *sensor, int x, int y);
 
 void rmi_2d_sensor_set_tap_wake(struct rmi_2d_sensor *sensor, bool on);
+
+void rmi_2d_sensor_palm_filter(struct rmi_2d_sensor *sensor, int objects);
 
 int rmi_2d_sensor_configure_input(struct rmi_function *fn,
 					struct rmi_2d_sensor *sensor);

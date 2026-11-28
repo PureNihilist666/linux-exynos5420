@@ -99,6 +99,8 @@ struct rmi_2d_sensor_platform_data {
 	int dmax;
 	int dribble;
 	int palm_detect;
+	u32 palm_radius;
+	u32 palm_min_size;
 };
 
 /**

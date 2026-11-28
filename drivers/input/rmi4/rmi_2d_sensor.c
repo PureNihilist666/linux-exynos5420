@@ -66,6 +66,75 @@ void rmi_2d_sensor_abs_process(struct rmi_2d_sensor *sensor,
 EXPORT_SYMBOL_GPL(rmi_2d_sensor_abs_process);
 
 /*
+ * Palm suppression for touchscreens.  Firmware usually classifies only the
+ * largest part of a palm, and late: the rest of the hand arrives as short
+ * "finger" contacts.  Treat a contact as a palm, until it lifts, if the
+ * firmware says so, if it is at least palm_min_size wide, or if it is within
+ * palm_radius of a palm.  Userspace then cancels it instead of seeing taps.
+ */
+static int rmi_2d_sensor_contact(struct rmi_2d_sensor *sensor, int i)
+{
+	return sensor->kernel_tracking ? sensor->tracking_slots[i] : i;
+}
+
+void rmi_2d_sensor_palm_filter(struct rmi_2d_sensor *sensor, int objects)
+{
+	u32 r2 = sensor->palm_radius * sensor->palm_radius;
+	unsigned long present = 0, palm = 0;
+	bool changed;
+	int i, j, c;
+
+	if (!sensor->palm_radius && !sensor->palm_min_size)
+		return;
+
+	for (i = 0; i < objects; i++) {
+		struct rmi_2d_sensor_abs_object *obj = &sensor->objs[i];
+
+		c = rmi_2d_sensor_contact(sensor, i);
+		if (obj->type == RMI_2D_OBJECT_NONE || c < 0 || c >= BITS_PER_LONG)
+			continue;
+
+		__set_bit(i, &present);
+		/* sticky: a palm stays a palm until it lifts */
+		if (test_bit(c, &sensor->palm_slots) ||
+		    obj->type == RMI_2D_OBJECT_PALM ||
+		    (sensor->palm_min_size &&
+		     max(obj->wx, obj->wy) >= sensor->palm_min_size))
+			__set_bit(i, &palm);
+	}
+
+	/* spread to contacts near a palm, including through each other */
+	do {
+		changed = false;
+		for_each_set_bit(i, &present, BITS_PER_LONG) {
+			struct input_mt_pos *pi = &sensor->tracking_pos[i];
+
+			if (!sensor->palm_radius || test_bit(i, &palm))
+				continue;
+
+			for_each_set_bit(j, &palm, BITS_PER_LONG) {
+				struct input_mt_pos *pj = &sensor->tracking_pos[j];
+				int dx = pi->x - pj->x, dy = pi->y - pj->y;
+
+				if ((u32)(dx * dx + dy * dy) <= r2) {
+					__set_bit(i, &palm);
+					changed = true;
+					break;
+				}
+			}
+		}
+	} while (changed);
+
+	sensor->palm_slots = 0;
+	for_each_set_bit(i, &palm, BITS_PER_LONG) {
+		sensor->objs[i].type = RMI_2D_OBJECT_PALM;
+		sensor->objs[i].mt_tool = MT_TOOL_PALM;
+		__set_bit(rmi_2d_sensor_contact(sensor, i), &sensor->palm_slots);
+	}
+}
+EXPORT_SYMBOL_GPL(rmi_2d_sensor_palm_filter);
+
+/*
  * Double tap to wake: two single-finger taps (down < 250 ms, moving less than
  * 60 px) within 400 ms and 150 px of each other emit KEY_WAKEUP.  Userspace
  * ignores it while the screen is on.  Mostly useful with the controller kept
@@ -142,19 +211,24 @@ void rmi_2d_sensor_abs_report(struct rmi_2d_sensor *sensor,
 	struct input_dev *input = sensor->input;
 	int wide, major, minor;
 
-	if (sensor->kernel_tracking)
-		input_mt_slot(input, sensor->tracking_slots[slot]);
-	else
-		input_mt_slot(input, slot);
-
-	input_mt_report_slot_state(input, obj->mt_tool,
-				   obj->type != RMI_2D_OBJECT_NONE);
-
 	if (sensor->tap_wake && slot < BITS_PER_LONG)
 		rmi_2d_sensor_tap_wake(sensor, slot,
 				       obj->type == RMI_2D_OBJECT_FINGER,
 				       sensor->tracking_pos[slot].x,
 				       sensor->tracking_pos[slot].y);
+
+	if (sensor->kernel_tracking) {
+		/* INPUT_MT_TRACK releases unreported slots at sync_frame */
+		if (obj->type == RMI_2D_OBJECT_NONE ||
+		    sensor->tracking_slots[slot] < 0)
+			return;
+		input_mt_slot(input, sensor->tracking_slots[slot]);
+	} else {
+		input_mt_slot(input, slot);
+	}
+
+	input_mt_report_slot_state(input, obj->mt_tool,
+				   obj->type != RMI_2D_OBJECT_NONE);
 
 	if (obj->type != RMI_2D_OBJECT_NONE) {
 		obj->x = sensor->tracking_pos[slot].x;
@@ -255,8 +329,13 @@ static void rmi_2d_sensor_set_input_params(struct rmi_2d_sensor *sensor)
 		}
 
 		input_set_abs_params(input, ABS_MT_PRESSURE, 0, 0xff, 0, 0);
-		input_set_abs_params(input, ABS_MT_TOUCH_MAJOR, 0, 0x0f, 0, 0);
-		input_set_abs_params(input, ABS_MT_TOUCH_MINOR, 0, 0x0f, 0, 0);
+		/* F11 widths are 4 bits, F12 widths 8 bits */
+		input_set_abs_params(input, ABS_MT_TOUCH_MAJOR, 0,
+				     sensor->fn->fd.function_number == 0x12 ?
+				     0xff : 0x0f, 0, 0);
+		input_set_abs_params(input, ABS_MT_TOUCH_MINOR, 0,
+				     sensor->fn->fd.function_number == 0x12 ?
+				     0xff : 0x0f, 0, 0);
 		input_set_abs_params(input, ABS_MT_ORIENTATION, 0, 1, 0, 0);
 		input_set_abs_params(input, ABS_MT_TOOL_TYPE,
 				     0, MT_TOOL_MAX, 0, 0);
@@ -267,7 +346,7 @@ static void rmi_2d_sensor_set_input_params(struct rmi_2d_sensor *sensor)
 			input_flags = INPUT_MT_DIRECT;
 
 		if (sensor->kernel_tracking)
-			input_flags |= INPUT_MT_TRACK;
+			input_flags |= INPUT_MT_TRACK | INPUT_MT_DROP_UNUSED;
 
 		input_mt_init_slots(input, sensor->nbr_fingers, input_flags);
 	}
@@ -340,6 +419,15 @@ int rmi_2d_sensor_of_probe(struct device *dev,
 		return retval;
 
 	pdata->axis_align.clip_y_high = val;
+
+	pdata->kernel_tracking = of_property_read_bool(dev->of_node,
+						       "syna,kernel-tracking");
+	of_property_read_u32(dev->of_node, "syna,tracking-dmax", &pdata->dmax);
+
+	of_property_read_u32(dev->of_node, "syna,palm-radius",
+			     &pdata->palm_radius);
+	of_property_read_u32(dev->of_node, "syna,palm-min-size",
+			     &pdata->palm_min_size);
 
 	retval = rmi_of_property_read_u32(dev, &val, "syna,offset-x", 1);
 	if (retval)

@@ -25,6 +25,8 @@ enum rmi_f12_object_type {
 
 #define F12_DATA1_BYTES_PER_OBJ			8
 
+#define F12_MAX_TRACKED				16
+
 /* F12 control 23: object types to report */
 #define F12_OBJ_TYPE_FINGER			BIT(0)
 #define F12_OBJ_TYPE_PALM			BIT(2)
@@ -212,12 +214,28 @@ static void rmi_f12_process_objects(struct f12_data *f12, u8 *data1, int size)
 		data1 += F12_DATA1_BYTES_PER_OBJ;
 	}
 
-	if (sensor->kernel_tracking)
-		input_mt_assign_slots(sensor->input,
-				      sensor->tracking_slots,
-				      sensor->tracking_pos,
-				      sensor->nbr_fingers,
+	if (sensor->kernel_tracking) {
+		struct input_mt_pos pos[F12_MAX_TRACKED];
+		int slots[F12_MAX_TRACKED], map[F12_MAX_TRACKED];
+		int n = 0;
+
+		/* track only the contacts present in this frame */
+		for (i = 0; i < objects; i++) {
+			sensor->tracking_slots[i] = -1;
+			if (sensor->objs[i].type != RMI_2D_OBJECT_NONE &&
+			    n < F12_MAX_TRACKED) {
+				pos[n] = sensor->tracking_pos[i];
+				map[n++] = i;
+			}
+		}
+		input_mt_assign_slots(sensor->input, slots, pos, n,
 				      sensor->dmax);
+		for (i = 0; i < n; i++)
+			sensor->tracking_slots[map[i]] = slots[i];
+	}
+
+	if (sensor->sensor_type == rmi_sensor_touchscreen)
+		rmi_2d_sensor_palm_filter(sensor, objects);
 
 	for (i = 0; i < objects; i++)
 		rmi_2d_sensor_abs_report(sensor, &sensor->objs[i], i);
@@ -532,6 +550,10 @@ static int rmi_f12_probe(struct rmi_function *fn)
 	sensor->x_mm = f12->sensor_pdata.x_mm;
 	sensor->y_mm = f12->sensor_pdata.y_mm;
 	sensor->dribble = f12->sensor_pdata.dribble;
+	sensor->palm_radius = f12->sensor_pdata.palm_radius;
+	sensor->kernel_tracking = f12->sensor_pdata.kernel_tracking;
+	sensor->dmax = f12->sensor_pdata.dmax;
+	sensor->palm_min_size = f12->sensor_pdata.palm_min_size;
 
 	if (sensor->sensor_type == rmi_sensor_default)
 		sensor->sensor_type =
