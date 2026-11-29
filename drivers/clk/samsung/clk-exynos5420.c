@@ -14,6 +14,7 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
 
 #include "clk.h"
 #include "clk-cpu.h"
@@ -1575,6 +1576,110 @@ static const struct of_device_id ext_clk_match[] __initconst = {
 };
 
 /* register exynos5420 clocks */
+/*
+ * On Exynos5420 the G3D (Mali) clock runs straight off VPLL, and GPU DVFS
+ * changes the VPLL rate.  While VPLL relocks its output is not stable, and a
+ * GPU running from it corrupts the frame it is rendering (dark or partial
+ * lines on screen).  Bridge the change like the vendor kernel does: before
+ * VPLL changes, move mout_aclk_g3d to DPLL with dout_aclk_g3d dividing it
+ * down to no more than the lower of the old and new rates (safe at either
+ * voltage), and move it back once VPLL has locked at the new rate.
+ */
+#define EXYNOS5420_G3D_MUX_SHIFT	16	/* SRC_TOP2: 0 = VPLL, 1 = DPLL */
+#define EXYNOS5420_G3D_DIV_SHIFT	16	/* DIV_TOP2[18:16] */
+#define EXYNOS5420_G3D_DIV_MASK		0x7
+
+static struct exynos5420_g3d_bridge {
+	struct notifier_block nb;
+	void __iomem *reg_base;
+	spinlock_t *lock;
+	struct clk_hw *dpll;
+	u32 saved_div;
+	bool active;
+} exynos5420_g3d_bridge;
+
+static void exynos5420_g3d_set(struct exynos5420_g3d_bridge *b, bool dpll,
+			       u32 div)
+{
+	void __iomem *mux = b->reg_base + SRC_TOP2;
+	void __iomem *dreg = b->reg_base + DIV_TOP2;
+	unsigned long flags;
+	u32 val;
+
+	spin_lock_irqsave(b->lock, flags);
+	if (dpll) {
+		/* lower the rate on the old source first, then switch */
+		val = readl(dreg) & ~(EXYNOS5420_G3D_DIV_MASK <<
+				      EXYNOS5420_G3D_DIV_SHIFT);
+		writel(val | div << EXYNOS5420_G3D_DIV_SHIFT, dreg);
+		writel(readl(mux) | BIT(EXYNOS5420_G3D_MUX_SHIFT), mux);
+	} else {
+		/* back to VPLL (still divided down), then restore the divider */
+		writel(readl(mux) & ~BIT(EXYNOS5420_G3D_MUX_SHIFT), mux);
+		readl(mux);
+		udelay(1);
+		val = readl(dreg) & ~(EXYNOS5420_G3D_DIV_MASK <<
+				      EXYNOS5420_G3D_DIV_SHIFT);
+		writel(val | div << EXYNOS5420_G3D_DIV_SHIFT, dreg);
+	}
+	readl(mux);
+	udelay(1);
+	spin_unlock_irqrestore(b->lock, flags);
+}
+
+static int exynos5420_vpll_notifier_cb(struct notifier_block *nb,
+				       unsigned long event, void *data)
+{
+	struct exynos5420_g3d_bridge *b =
+		container_of(nb, struct exynos5420_g3d_bridge, nb);
+	struct clk_notifier_data *ndata = data;
+	unsigned long low, dpll_rate;
+	u32 div;
+
+	switch (event) {
+	case PRE_RATE_CHANGE:
+		/* only if G3D is actually fed from VPLL */
+		if (readl(b->reg_base + SRC_TOP2) & BIT(EXYNOS5420_G3D_MUX_SHIFT))
+			return NOTIFY_OK;
+		dpll_rate = clk_hw_get_rate(b->dpll);
+		low = min(ndata->old_rate, ndata->new_rate);
+		if (!dpll_rate || !low)
+			return NOTIFY_OK;
+		div = DIV_ROUND_UP(dpll_rate, low);
+		if (div > EXYNOS5420_G3D_DIV_MASK + 1)
+			return NOTIFY_OK;	/* can't bridge safely */
+		b->saved_div = (readl(b->reg_base + DIV_TOP2) >>
+				EXYNOS5420_G3D_DIV_SHIFT) &
+			       EXYNOS5420_G3D_DIV_MASK;
+		/* bridge at least as divided as the current setting */
+		exynos5420_g3d_set(b, true, max(div - 1, b->saved_div));
+		b->active = true;
+		break;
+	case POST_RATE_CHANGE:
+	case ABORT_RATE_CHANGE:
+		if (b->active) {
+			exynos5420_g3d_set(b, false, b->saved_div);
+			b->active = false;
+		}
+		break;
+	}
+	return NOTIFY_OK;
+}
+
+static void __init exynos5420_g3d_bridge_init(struct samsung_clk_provider *ctx,
+					      void __iomem *reg_base)
+{
+	struct clk_hw **hws = ctx->clk_data.hws;
+	struct exynos5420_g3d_bridge *b = &exynos5420_g3d_bridge;
+
+	b->reg_base = reg_base;
+	b->lock = &ctx->lock;
+	b->dpll = hws[CLK_FOUT_DPLL];
+	b->nb.notifier_call = exynos5420_vpll_notifier_cb;
+	if (clk_notifier_register(hws[CLK_FOUT_VPLL]->clk, &b->nb))
+		pr_warn("%s: failed to register VPLL notifier\n", __func__);
+}
+
 static void __init exynos5x_clk_init(struct device_node *np,
 		enum exynos5x_soc soc)
 {
@@ -1675,6 +1780,10 @@ static void __init exynos5x_clk_init(struct device_node *np,
 	 * properly.
 	 */
 	clk_prepare_enable(hws[CLK_MOUT_BPLL]->clk);
+
+	/* 5800's mout_aclk_g3d has other parents */
+	if (soc == EXYNOS5420)
+		exynos5420_g3d_bridge_init(ctx, reg_base);
 
 	samsung_clk_of_add_provider(np, ctx);
 }
