@@ -172,6 +172,8 @@ struct exynos_drm_crtc {
 	const struct exynos_drm_crtc_ops	*ops;
 	void				*ctx;
 	struct exynos_drm_clk		*pipe_clk;
+	/* vblank off delay for this crtc, 0 = drm.vblankoffdelay */
+	int				vblank_offdelay_ms;
 	bool				i80_mode : 1;
 };
 

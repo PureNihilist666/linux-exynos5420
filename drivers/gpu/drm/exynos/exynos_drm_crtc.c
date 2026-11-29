@@ -26,7 +26,16 @@ static void exynos_drm_crtc_atomic_enable(struct drm_crtc *crtc,
 	if (exynos_crtc->ops->atomic_enable)
 		exynos_crtc->ops->atomic_enable(exynos_crtc);
 
-	drm_crtc_vblank_on(crtc);
+	if (exynos_crtc->vblank_offdelay_ms) {
+		struct drm_vblank_crtc_config config = {
+			.offdelay_ms = exynos_crtc->vblank_offdelay_ms,
+			.disable_immediate = crtc->dev->vblank_disable_immediate,
+		};
+
+		drm_crtc_vblank_on_config(crtc, &config);
+	} else {
+		drm_crtc_vblank_on(crtc);
+	}
 }
 
 static void exynos_drm_crtc_atomic_disable(struct drm_crtc *crtc,

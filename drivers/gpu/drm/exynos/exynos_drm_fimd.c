@@ -276,6 +276,11 @@ static inline void fimd_set_bits(struct fimd_context *ctx, u32 reg, u32 mask,
  * its own RAM.  Running per TE also locks the frame rate to the panel's.
  */
 #define FIMD_PSR_IDLE_MS	100
+/*
+ * Self refresh only starts once the vblank interrupt is off, so with PSR keep
+ * the vblank off delay short instead of the default 5 s of frames per update.
+ */
+#define FIMD_PSR_VBLANK_OFF_MS	100
 
 static void fimd_psr_set(struct fimd_context *ctx, bool run)
 {
@@ -1237,6 +1242,9 @@ static int fimd_bind(struct device *dev, struct device *master, void *data)
 			EXYNOS_DISPLAY_TYPE_LCD, &fimd_crtc_ops, ctx);
 	if (IS_ERR(ctx->crtc))
 		return PTR_ERR(ctx->crtc);
+
+	if (ctx->psr)
+		ctx->crtc->vblank_offdelay_ms = FIMD_PSR_VBLANK_OFF_MS;
 
 	if (ctx->driver_data->has_dp_clk) {
 		ctx->dp_clk.enable = fimd_dp_clock_enable;
