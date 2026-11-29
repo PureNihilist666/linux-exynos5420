@@ -63,22 +63,15 @@
 /*
  * Not forced on: LDO12 (HSIC 1.8 V) only serves the LTE modem link on
  * klimt-lte; LDO11 also feeds the USB3 DRD PHYs, which keep it on while in
- * use; the GPU core (BUCK4, mali-supply) and SRAM (LDO27) rails can stay off
- * until the Mali driver claims them.  Unused regulators go off at late init.
+ * use.  The GPU rails stay always-on: with BUCK4 (G3D) off the G3D power
+ * domain can't be switched off ("disable failed"), and with LDO27 (G3D SRAM)
+ * off the GPU reads a garbage ID.  The power domain gates the GPU when idle.
  */
 &ldo11_reg {
 	/delete-property/ regulator-always-on;
 };
 
 &ldo12_reg {
-	/delete-property/ regulator-always-on;
-};
-
-&buck4_reg {
-	/delete-property/ regulator-always-on;
-};
-
-&ldo27_reg {
 	/delete-property/ regulator-always-on;
 };
 
