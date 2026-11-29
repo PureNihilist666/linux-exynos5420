@@ -38,11 +38,15 @@ enum panfrost_drv_comp_bits {
  * @GPU_PM_VREG_OFF: Allow turning off regulators during system suspend
  * @GPU_PM_RT: Allow disabling clocks and asserting the reset control during
  *  system runtime suspend
+ * @GPU_PM_RT_UNPREPARE: With GPU_PM_RT, also unprepare the clocks in runtime
+ *  suspend, so a clock controller with runtime PM (and its power domain) can
+ *  go idle too
  */
 enum panfrost_gpu_pm {
 	GPU_PM_CLK_DIS,
 	GPU_PM_VREG_OFF,
-	GPU_PM_RT
+	GPU_PM_RT,
+	GPU_PM_RT_UNPREPARE
 };
 
 /**

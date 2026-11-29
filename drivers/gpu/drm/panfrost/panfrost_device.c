@@ -418,12 +418,18 @@ static int panfrost_device_runtime_resume(struct device *dev)
 		if (ret)
 			return ret;
 
-		ret = clk_enable(pfdev->clock);
+		if (pfdev->comp->pm_features & BIT(GPU_PM_RT_UNPREPARE))
+			ret = clk_prepare_enable(pfdev->clock);
+		else
+			ret = clk_enable(pfdev->clock);
 		if (ret)
 			goto err_clk;
 
 		if (pfdev->bus_clock) {
-			ret = clk_enable(pfdev->bus_clock);
+			if (pfdev->comp->pm_features & BIT(GPU_PM_RT_UNPREPARE))
+				ret = clk_prepare_enable(pfdev->bus_clock);
+			else
+				ret = clk_enable(pfdev->bus_clock);
 			if (ret)
 				goto err_bus_clk;
 		}
@@ -435,7 +441,9 @@ static int panfrost_device_runtime_resume(struct device *dev)
 	return 0;
 
 err_bus_clk:
-	if (pfdev->comp->pm_features & BIT(GPU_PM_RT))
+	if (pfdev->comp->pm_features & BIT(GPU_PM_RT_UNPREPARE))
+		clk_disable_unprepare(pfdev->clock);
+	else if (pfdev->comp->pm_features & BIT(GPU_PM_RT))
 		clk_disable(pfdev->clock);
 err_clk:
 	if (pfdev->comp->pm_features & BIT(GPU_PM_RT))
@@ -457,10 +465,17 @@ static int panfrost_device_runtime_suspend(struct device *dev)
 	panfrost_gpu_power_off(pfdev);
 
 	if (pfdev->comp->pm_features & BIT(GPU_PM_RT)) {
-		if (pfdev->bus_clock)
-			clk_disable(pfdev->bus_clock);
+		if (pfdev->comp->pm_features & BIT(GPU_PM_RT_UNPREPARE)) {
+			if (pfdev->bus_clock)
+				clk_disable_unprepare(pfdev->bus_clock);
 
-		clk_disable(pfdev->clock);
+			clk_disable_unprepare(pfdev->clock);
+		} else {
+			if (pfdev->bus_clock)
+				clk_disable(pfdev->bus_clock);
+
+			clk_disable(pfdev->clock);
+		}
 		reset_control_assert(pfdev->rstc);
 	}
 

@@ -804,6 +804,7 @@ static void panfrost_remove(struct platform_device *pdev)
 	pm_runtime_disable(pfdev->dev);
 	panfrost_device_fini(pfdev);
 	pm_runtime_set_suspended(pfdev->dev);
+	pm_runtime_put_noidle(pfdev->dev);
 
 	drm_dev_put(ddev);
 }
@@ -853,6 +854,18 @@ static const struct panfrost_compatible default_data = {
 	.supply_names = default_supplies,
 	.num_pm_domains = 1, /* optional */
 	.pm_domain_names = NULL,
+};
+
+/*
+ * Exynos 5420: the G3D clock comes from a sub-CMU with runtime PM inside the
+ * G3D power domain, so the clock must be unprepared for the domain to power
+ * off while the GPU is idle.
+ */
+static const struct panfrost_compatible exynos5420_data = {
+	.num_supplies = ARRAY_SIZE(default_supplies) - 1,
+	.supply_names = default_supplies,
+	.num_pm_domains = 1,
+	.pm_features = BIT(GPU_PM_RT) | BIT(GPU_PM_RT_UNPREPARE),
 };
 
 static const struct panfrost_compatible allwinner_h616_data = {
@@ -935,6 +948,7 @@ static const struct of_device_id dt_match[] = {
 	  .data = &amlogic_data, },
 	{ .compatible = "amlogic,meson-g12a-mali",
 	  .data = &amlogic_data, },
+	{ .compatible = "samsung,exynos5420-mali", .data = &exynos5420_data, },
 	{ .compatible = "arm,mali-t604", .data = &default_data, },
 	{ .compatible = "arm,mali-t624", .data = &default_data, },
 	{ .compatible = "arm,mali-t628", .data = &default_data, },
