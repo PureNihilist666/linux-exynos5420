@@ -60,6 +60,28 @@
 	regulator-max-microvolt = <1800000>;
 };
 
+/*
+ * Not forced on: LDO12 (HSIC 1.8 V) only serves the LTE modem link on
+ * klimt-lte; LDO11 also feeds the USB3 DRD PHYs, which keep it on while in
+ * use; the GPU core (BUCK4, mali-supply) and SRAM (LDO27) rails can stay off
+ * until the Mali driver claims them.  Unused regulators go off at late init.
+ */
+&ldo11_reg {
+	/delete-property/ regulator-always-on;
+};
+
+&ldo12_reg {
+	/delete-property/ regulator-always-on;
+};
+
+&buck4_reg {
+	/delete-property/ regulator-always-on;
+};
+
+&ldo27_reg {
+	/delete-property/ regulator-always-on;
+};
+
 &ldo32_reg {
 	regulator-name = "VDD_TSP_1V8";
 	regulator-min-microvolt = <1800000>;
@@ -231,6 +253,7 @@
 			vdd-supply = <&ldo38_reg>;	/* key LED, 2.5-3.3 V */
 			vddio-supply = <&ldo30_reg>;
 			linux,keycodes = <KEY_APPSELECT KEY_BACK>;
+			linux,default-trigger = "input-events";
 		};
 	};
 };
