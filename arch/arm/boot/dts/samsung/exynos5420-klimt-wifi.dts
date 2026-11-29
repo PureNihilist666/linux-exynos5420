@@ -86,6 +86,23 @@
 };
 
 /*
+ * The USB 2.0 host controllers and their PHY only serve the HSIC link to the
+ * LTE modem (klimt-lte); the micro-USB port is DWC3 (usbdrd).  Keep them and
+ * the HSIC PHY powered down on the Wi-Fi model.
+ */
+&usbhost1 {
+	status = "disabled";
+};
+
+&usbhost2 {
+	status = "disabled";
+};
+
+&usb2_phy {
+	status = "disabled";
+};
+
+/*
  * Wi-Fi SDIO at UHS SDR104 (200 MHz) like the vendor kernel instead of 50 MHz
  * high speed.  The Exynos glue raises the CIU clock to 400 MHz (SPLL) and
  * tunes the sample phase; drive phase 2 is the vendor value (CLKSEL 0x01020000).
