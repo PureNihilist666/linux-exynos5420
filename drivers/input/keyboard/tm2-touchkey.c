@@ -20,6 +20,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/pm.h>
+#include <linux/property.h>
 #include <linux/regulator/consumer.h>
 
 #define TM2_TOUCHKEY_DEV_NAME		"tm2-touchkey"
@@ -282,6 +283,9 @@ static int tm2_touchkey_probe(struct i2c_client *client)
 	touchkey->led_dev.max_brightness = LED_ON;
 	touchkey->led_dev.brightness_set_blocking =
 					tm2_touchkey_led_brightness_set;
+	/* e.g. "input-events": light the keys on use, off when idle */
+	device_property_read_string(&client->dev, "linux,default-trigger",
+				    &touchkey->led_dev.default_trigger);
 
 	error = devm_led_classdev_register(&client->dev, &touchkey->led_dev);
 	if (error) {
