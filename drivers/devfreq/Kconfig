@@ -65,6 +65,14 @@ config DEVFREQ_GOV_USERSPACE
 	  Otherwise, the governor does not change the frequency
 	  given at the initialization.
 
+config DEVFREQ_GOV_STEPPED
+	tristate "Stepped"
+	help
+	  Step-wise governor with per-frequency up/down load thresholds,
+	  a down stay count and an optional jump to a high-speed frequency
+	  (modelled on the Exynos Mali vendor DVFS). Tunables per device
+	  under /sys/class/devfreq/<dev>/stepped/.
+
 config DEVFREQ_GOV_PASSIVE
 	tristate "Passive"
 	help
