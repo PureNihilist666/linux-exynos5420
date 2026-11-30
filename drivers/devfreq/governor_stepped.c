@@ -10,6 +10,12 @@
  * hispeed_freq set, a load above hispeed_load from below that frequency
  * jumps straight to it instead of climbing step by step.
  *
+ * Default thresholds: step up above STEPPED_UP percent at every OPP; step
+ * down below the load the next lower OPP would see at STEPPED_UP, less
+ * STEPPED_MARGIN, so that a step down does not bounce straight back up.
+ * (The vendor table, with up thresholds of 95-100 %, never reaches the top
+ * OPPs with devfreq busy time, which counts the gaps between GPU jobs.)
+ *
  * Tunables, per device, under /sys/class/devfreq/<dev>/stepped/:
  *   thresholds    one line per OPP: "<freq> <down> <up> <stay>";
  *                 write a line in the same format to change one OPP
@@ -22,8 +28,6 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include "governor.h"
-
-#define DEVFREQ_GOV_STEPPED	"stepped"
 
 struct stepped_level {
 	unsigned int down;	/* step down when load < down ... */
@@ -39,39 +43,21 @@ struct stepped_data {
 	unsigned int below;		/* samples in a row below 'down' */
 };
 
-/*
- * Defaults: the Exynos5420 Mali vendor table (gpu_exynos5420.c), matched by
- * frequency in MHz; OPPs not listed get a generic 60/90.
- */
-static const struct {
-	unsigned int mhz, down, up, stay;
-} stepped_defaults[] = {
-	{ 177, 53,  90, 1 },
-	{ 266, 60,  90, 1 },
-	{ 350, 70,  90, 1 },
-	{ 420, 78,  99, 1 },
-	{ 480, 91,  95, 1 },
-	{ 533, 96,  99, 1 },
-	{ 543, 96,  99, 1 },
-	{ 600, 98, 100, 1 },
-};
+#define STEPPED_UP	90
+#define STEPPED_MARGIN	5
 
 static void stepped_set_defaults(struct devfreq *df, struct stepped_data *d)
 {
-	unsigned int i, j;
+	unsigned int i, down;
 
 	for (i = 0; i < d->nr; i++) {
-		unsigned int mhz = df->freq_table[i] / 1000000;
-
-		d->lvl[i] = (struct stepped_level){ 60, 90, 1 };
-		for (j = 0; j < ARRAY_SIZE(stepped_defaults); j++) {
-			if (stepped_defaults[j].mhz == mhz) {
-				d->lvl[i].down = stepped_defaults[j].down;
-				d->lvl[i].up = stepped_defaults[j].up;
-				d->lvl[i].stay = stepped_defaults[j].stay;
-				break;
-			}
+		down = 0;
+		if (i > 0 && df->freq_table[i]) {
+			down = div64_u64((u64)STEPPED_UP * df->freq_table[i - 1] +
+					 df->freq_table[i] / 2, df->freq_table[i]);
+			down = down > STEPPED_MARGIN ? down - STEPPED_MARGIN : 0;
 		}
+		d->lvl[i] = (struct stepped_level){ down, STEPPED_UP, 1 };
 	}
 	d->hispeed_freq = 0;
 	d->hispeed_load = 95;
