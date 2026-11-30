@@ -709,6 +709,95 @@
 	vtmu-supply = <&ldo10_reg>;
 };
 
+/*
+ * Thermal: the SoC default trips (85/103/110 C "active", critical 120 C)
+ * have no cooling devices, so nothing throttles on a fanless tablet; with
+ * all A15 cores and the GPU loaded the TMU passes 120 C in under 30 s.
+ * Use the vendor kernel's limits instead (board-universal5420-power.c and
+ * the Mali platform table): A15 clipped to 1.7 GHz at 90 C, 1.2 GHz at
+ * 95 C, the lowest OPP at 100 C; GPU to 543/420/177 MHz; critical at
+ * 115 C (the vendor's TMU hardware trip level).
+ * Cooling states count down from the highest OPP: A15 1800 MHz = 0,
+ * 1700 = 1, 1200 = 6, 700 = 11; GPU 600 MHz = 0, 543 = 1, 420 = 3, 177 = 6.
+ * step_wise only lifts a clip when it sees the temperature falling, and
+ * without polling it re-evaluates only on TMU interrupts: a clip set under
+ * load stayed in place after the zone had cooled. Poll once a second.
+ */
+#define TAB_S_TRIPS(z)							\
+	polling-delay-passive = <250>;					\
+	polling-delay = <1000>;						\
+	trips {								\
+		z##_t90: cpu-alert-0 {					\
+			temperature = <90000>;				\
+			hysteresis = <5000>;				\
+			type = "passive";				\
+		};							\
+		z##_t95: cpu-alert-1 {					\
+			temperature = <95000>;				\
+			hysteresis = <5000>;				\
+			type = "passive";				\
+		};							\
+		z##_t100: cpu-alert-2 {					\
+			temperature = <100000>;				\
+			hysteresis = <5000>;				\
+			type = "passive";				\
+		};							\
+		cpu-crit-0 {						\
+			temperature = <115000>;				\
+		};							\
+	}
+
+#define TAB_S_CPU_COOLING(z)						\
+	TAB_S_TRIPS(z);							\
+	cooling-maps {							\
+		map0 {							\
+			trip = <&z##_t90>;				\
+			cooling-device = <&cpu0 1 1>;			\
+		};							\
+		map1 {							\
+			trip = <&z##_t95>;				\
+			cooling-device = <&cpu0 6 6>;			\
+		};							\
+		map2 {							\
+			trip = <&z##_t100>;				\
+			cooling-device = <&cpu0 11 11>;			\
+		};							\
+	}
+
+&cpu0_thermal {
+	TAB_S_CPU_COOLING(cpu0);
+};
+
+&cpu1_thermal {
+	TAB_S_CPU_COOLING(cpu1);
+};
+
+&cpu2_thermal {
+	TAB_S_CPU_COOLING(cpu2);
+};
+
+&cpu3_thermal {
+	TAB_S_CPU_COOLING(cpu3);
+};
+
+&gpu_thermal {
+	TAB_S_TRIPS(gpu);
+	cooling-maps {
+		map0 {
+			trip = <&gpu_t90>;
+			cooling-device = <&gpu 1 1>;
+		};
+		map1 {
+			trip = <&gpu_t95>;
+			cooling-device = <&gpu 3 3>;
+		};
+		map2 {
+			trip = <&gpu_t100>;
+			cooling-device = <&gpu 6 6>;
+		};
+	};
+};
+
 &usbdrd_dwc3_0 {
 	dr_mode = "peripheral";
 	/*
