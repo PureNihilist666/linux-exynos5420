@@ -20,6 +20,7 @@
 #include <linux/soc/samsung/exynos-chipid.h>
 
 #include "exynos-asv.h"
+#include "exynos5420-asv.h"
 #include "exynos5422-asv.h"
 
 #define MHZ 1000000U
@@ -139,6 +140,10 @@ int exynos_asv_init(struct device *dev, struct regmap *regmap)
 	}
 
 	switch (product_id & EXYNOS_MASK) {
+	case 0xE5420000:
+		/* G3D only for now; its OPPs appear when the GPU driver binds */
+		devm_kfree(dev, asv);
+		return exynos5420_asv_init(dev, regmap);
 	case 0xE5422000:
 		probe_func = exynos5422_asv_init;
 		break;
