@@ -113,6 +113,9 @@ struct panfrost_compatible {
 
 	/* GPU configuration quirks */
 	u8 gpu_quirks;
+
+	/* devfreq governor to start with; NULL = simple_ondemand */
+	const char *devfreq_governor;
 };
 
 /**

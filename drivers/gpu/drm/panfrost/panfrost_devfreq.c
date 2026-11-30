@@ -203,9 +203,20 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 	pfdevfreq->gov_data.upthreshold = 45;
 	pfdevfreq->gov_data.downdifferential = 5;
 
-	devfreq = devm_devfreq_add_device(dev, &panfrost_devfreq_profile,
-					  DEVFREQ_GOV_SIMPLE_ONDEMAND,
-					  &pfdevfreq->gov_data);
+	devfreq = ERR_PTR(-ENODEV);
+	if (pfdev->comp->devfreq_governor) {
+		devfreq = devm_devfreq_add_device(dev, &panfrost_devfreq_profile,
+						  pfdev->comp->devfreq_governor,
+						  &pfdevfreq->gov_data);
+		if (IS_ERR(devfreq))
+			DRM_DEV_INFO(dev, "devfreq governor %s unavailable (%pe), using %s\n",
+				     pfdev->comp->devfreq_governor, devfreq,
+				     DEVFREQ_GOV_SIMPLE_ONDEMAND);
+	}
+	if (IS_ERR(devfreq))
+		devfreq = devm_devfreq_add_device(dev, &panfrost_devfreq_profile,
+						  DEVFREQ_GOV_SIMPLE_ONDEMAND,
+						  &pfdevfreq->gov_data);
 	if (IS_ERR(devfreq)) {
 		DRM_DEV_ERROR(dev, "Couldn't initialize GPU devfreq\n");
 		return PTR_ERR(devfreq);

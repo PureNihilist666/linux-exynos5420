@@ -7,6 +7,7 @@
 #include <asm/arch_timer.h>
 #endif
 
+#include <linux/devfreq.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/pagemap.h>
@@ -866,6 +867,7 @@ static const struct panfrost_compatible exynos5420_data = {
 	.supply_names = default_supplies,
 	.num_pm_domains = 1,
 	.pm_features = BIT(GPU_PM_RT) | BIT(GPU_PM_RT_UNPREPARE),
+	.devfreq_governor = DEVFREQ_GOV_STEPPED,
 };
 
 static const struct panfrost_compatible allwinner_h616_data = {
