@@ -249,9 +249,9 @@ static void exynos5420_asv_apply(struct exynos5420_asv_domain *d)
 		d->uv[i] = uv;
 	}
 
-	/* the CPU energy model was built from the old voltages */
-	if (d->cpu)
-		em_dev_update_chip_binning(d->dev);
+	/* the energy model (CPU: cpufreq-dt, GPU: devfreq cooling) was built
+	 * from the old voltages; -EINVAL just means there is none */
+	em_dev_update_chip_binning(d->dev);
 }
 
 /* record the DT voltages of dev's OPPs, then apply the table (lock held) */
