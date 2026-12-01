@@ -73,3 +73,7 @@
 		regulator-off-in-suspend;
 	};
 };
+
+&mmc_0 {
+	samsung,read-strobe-delay = <110>;	/* vendor value for chagall */
+};
