@@ -74,6 +74,10 @@
 	};
 };
 
+&battery {
+	charge-full-design-microamp-hours = <7900000>;
+};
+
 &mmc_0 {
 	samsung,read-strobe-delay = <110>;	/* vendor value for chagall */
 };

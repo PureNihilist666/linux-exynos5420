@@ -267,3 +267,7 @@
 		};
 	};
 };
+
+&battery {
+	charge-full-design-microamp-hours = <4900000>;
+};

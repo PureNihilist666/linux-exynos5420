@@ -90,6 +90,41 @@
 		};
 	};
 
+	/* Per-model capacity in the board .dts; full charge like the vendor */
+	battery: battery {
+		compatible = "simple-battery";
+		voltage-max-design-microvolt = <4350000>;
+		/* vendor TA input limit; the charger uses one value for both */
+		constant-charge-current-max-microamp = <1800000>;
+		charge-term-current-microamp = <250000>;
+	};
+
+	/* MAX17050 fuel gauge on a bit-banged bus, as the vendor */
+	i2c_fuel: i2c-18 {
+		compatible = "i2c-gpio";
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c18_gpio_bus>;
+		sda-gpios = <&gpb0 3 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpb0 4 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		fuel-gauge@36 {
+			compatible = "maxim,max17050";
+			reg = <0x36>;
+			interrupt-parent = <&gpx1>;
+			interrupts = <5 IRQ_TYPE_EDGE_BOTH>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&fuel_alert_irq>;
+			power-supplies = <&charger>;
+			maxim,rsns-microohm = <10000>;
+			maxim,over-heat-temp = <530>;
+			maxim,cold-temp = <(-50)>;
+			maxim,over-volt = <4400>;
+		};
+	};
+
 	/* T-flash card power switch (TF_EN), fed from LDO19 */
 	tf_supply: regulator-tf {
 		compatible = "regulator-fixed";
@@ -767,6 +802,18 @@
 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
 	};
 
+	max77888_irq: max77888-irq-pins {
+		samsung,pins = "gpx1-4";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_F>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	fuel_alert_irq: fuel-alert-irq-pins {
+		samsung,pins = "gpx1-5";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_F>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
 	wifi_en: wifi-en-pins {
 		samsung,pins = "gpy7-7";
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
@@ -917,10 +964,57 @@
 	};
 };
 
+/* MAX77888: MUIC (cable detection, USB switch) and battery charger */
+&hsi2c_9 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	pmic@66 {
+		compatible = "maxim,max77888";
+		reg = <0x66>;
+		interrupt-parent = <&gpx1>;
+		interrupts = <4 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&max77888_irq>;
+
+		muic {
+			compatible = "maxim,max77693-muic";
+			maxim,safeout-for-usb;
+
+			usb_connector: connector {
+				compatible = "samsung,usb-connector-11pin",
+					     "usb-b-connector";
+				label = "micro-USB";
+				type = "micro";
+			};
+		};
+
+		charger: charger {
+			compatible = "maxim,max77888-charger";
+			monitored-battery = <&battery>;
+			maxim,usb-connector = <&usb_connector>;
+			maxim,constant-microvolt = <4350000>;
+			maxim,min-system-microvolt = <3600000>;
+			maxim,thermal-regulation-celsius = <70>;
+			maxim,battery-overcurrent-microamp = <3500000>;
+			maxim,charge-input-threshold-microvolt = <4300000>;
+		};
+	};
+};
+
 &pinctrl_1 {
 	tf_en: tf-en-pins {
 		samsung,pins = "gpy2-0";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_3 {
+	i2c18_gpio_bus: i2c18-gpio-bus-pins {
+		samsung,pins = "gpb0-3", "gpb0-4";
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
 	};
 };
