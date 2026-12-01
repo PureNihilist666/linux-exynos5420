@@ -235,6 +235,9 @@
 #define CLK_MOUT_MSPLL_CPU	664
 #define CLK_MOUT_KPLL		665
 #define CLK_MOUT_MSPLL_KFC	666
+#define CLK_MOUT_SCLK_CPLL	667
+#define CLK_MOUT_MMC0		668
+#define CLK_MOUT_MMC2		669
 
 
 /* divider clocks */
