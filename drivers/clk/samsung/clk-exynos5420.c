@@ -1493,6 +1493,7 @@ static struct samsung_pll_clock exynos5x_plls[nr_plls] __initdata = {
 		 ((cpud) << 4)))
 
 static const struct exynos_cpuclk_cfg_data exynos5420_eglclk_d[] __initconst = {
+	{ 1900000, E5420_EGL_DIV0(3, 7, 7, 4), },
 	{ 1800000, E5420_EGL_DIV0(3, 7, 7, 4), },
 	{ 1700000, E5420_EGL_DIV0(3, 7, 7, 3), },
 	{ 1600000, E5420_EGL_DIV0(3, 7, 7, 3), },
