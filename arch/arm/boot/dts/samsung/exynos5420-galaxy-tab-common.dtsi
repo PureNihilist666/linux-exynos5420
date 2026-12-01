@@ -111,6 +111,26 @@
  * GPU (one core group, 4 of 6 cores) at 600 MHz/1.01 V. Only their ratio
  * matters much to the allocator; refine once the fuel gauge works.
  */
+/*
+ * 1.9 GHz, the SM-T700/T800 stock maximum, as a boost OPP: cpufreq only
+ * uses it with /sys/devices/system/cpu/cpufreq/boost = 1. The voltage is
+ * the vendor ASV group 0 value (slowest chips); ASV lowers it per chip.
+ * Sustained load is thermally limited well below this anyway.
+ */
+&cluster_a15_opp_table {
+	opp-1900000000 {
+		opp-hz = /bits/ 64 <1900000000>;
+		opp-microvolt = <1300000 1300000 1500000>;
+		clock-latency-ns = <140000>;
+		turbo-mode;
+	};
+};
+
+/* eDP video PHY: both Tab S models drive their panels over MIPI DSI */
+&dp_phy {
+	status = "disabled";
+};
+
 &cpu0 {
 	cpu-supply = <&buck2_reg>;
 	dynamic-power-coefficient = <600>;
