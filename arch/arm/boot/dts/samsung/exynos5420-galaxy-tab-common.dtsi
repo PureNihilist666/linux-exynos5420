@@ -658,6 +658,14 @@
 	non-removable;
 	pinctrl-0 = <&sd0_clk &sd0_cmd &sd0_bus1 &sd0_bus4 &sd0_bus8>;
 	pinctrl-names = "default";
+	/*
+	 * CPLL (666 MHz) / ciu-div 4 = 166 MHz in HS200/SDR104, as the vendor
+	 * kernel ran it with the same timing values; the bootloader's SPLL
+	 * (400 MHz) only gives 100 MHz.
+	 */
+	assigned-clocks = <&clock CLK_MOUT_MMC0>, <&clock CLK_SCLK_MMC0>;
+	assigned-clock-parents = <&clock CLK_MOUT_SCLK_CPLL>, <0>;
+	assigned-clock-rates = <0>, <666000000>;
 	samsung,dw-mshc-ciu-div = <3>;
 	samsung,dw-mshc-ddr-timing = <0 2>;
 	samsung,dw-mshc-sdr-timing = <0 4>;
@@ -692,6 +700,14 @@
 	cd-gpios = <&gpx2 4 GPIO_ACTIVE_LOW>;
 	pinctrl-0 = <&sd2_clk &sd2_cmd &mmc2_cd &sd2_bus1 &sd2_bus4>;
 	pinctrl-names = "default";
+	/*
+	 * CPLL (666 MHz) / ciu-div 4 = 166 MHz in HS200/SDR104, as the vendor
+	 * kernel ran it with the same timing values; the bootloader's SPLL
+	 * (400 MHz) only gives 100 MHz.
+	 */
+	assigned-clocks = <&clock CLK_MOUT_MMC2>, <&clock CLK_SCLK_MMC2>;
+	assigned-clock-parents = <&clock CLK_MOUT_SCLK_CPLL>, <0>;
+	assigned-clock-rates = <0>, <666000000>;
 	samsung,dw-mshc-ciu-div = <3>;
 	samsung,dw-mshc-ddr-timing = <0 2>;
 	samsung,dw-mshc-sdr-timing = <0 4>;
