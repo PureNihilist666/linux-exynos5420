@@ -54,6 +54,20 @@ static bool s2mps11_volatile(struct device *dev, unsigned int reg)
 	}
 }
 
+/*
+ * Buck and LDO control registers are only changed by the kernel, so cache
+ * them: a CPU or GPU voltage change otherwise costs several I2C reads of
+ * the selector and enable registers. ID, interrupt, status, power on/off
+ * source and RTC control registers stay volatile. Unlike the flat cache,
+ * the maple cache reads a register from the chip on first use.
+ */
+static bool s2mps11_volatile_ctrl(struct device *dev, unsigned int reg)
+{
+	if (reg >= S2MPS11_REG_B1CTRL1 && reg <= S2MPS11_REG_L38CTRL)
+		return false;
+	return s2mps11_volatile(dev, reg);
+}
+
 static bool s2mpu02_volatile(struct device *dev, unsigned int reg)
 {
 	switch (reg) {
@@ -85,8 +99,8 @@ static const struct regmap_config s2mps11_regmap_config = {
 	.val_bits = 8,
 
 	.max_register = S2MPS11_REG_L38CTRL,
-	.volatile_reg = s2mps11_volatile,
-	.cache_type = REGCACHE_FLAT,
+	.volatile_reg = s2mps11_volatile_ctrl,
+	.cache_type = REGCACHE_MAPLE,
 };
 
 static const struct regmap_config s2mps13_regmap_config = {
