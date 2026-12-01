@@ -21,7 +21,7 @@
  *
  * debugfs (exynos5420-asv/): group; per domain (arm, kfc, g3d) a table of
  * DT -> applied voltages and <domain>_offset_uv, a signed extra offset
- * for testing (+-100 mV, re-applied at once).
+ * for testing (+-200 mV, re-applied at once).
  */
 
 #include <linux/array_size.h>
@@ -68,7 +68,7 @@
 #define ASV_GRP_NR		15
 #define ASV_LOCK_STEP_UV	25000
 #define ASV_LOCK_BASE_UV	1000000
-#define ASV_TEST_OFFSET_MAX	100000
+#define ASV_TEST_OFFSET_MAX	200000
 #define MHZ			1000000UL
 
 /* IDS / HPM limits per group (group 0 = slowest chip, highest voltage) */
@@ -370,8 +370,8 @@ static int exynos5420_asv_offset_set(void *data, u64 val)
 	mutex_unlock(&d->asv->lock);
 	return 0;
 }
-DEFINE_DEBUGFS_ATTRIBUTE(exynos5420_asv_offset_fops, exynos5420_asv_offset_get,
-			 exynos5420_asv_offset_set, "%lld\n");
+DEFINE_DEBUGFS_ATTRIBUTE_SIGNED(exynos5420_asv_offset_fops, exynos5420_asv_offset_get,
+				 exynos5420_asv_offset_set, "%lld\n");
 
 static int exynos5420_asv_find_gpu(struct device *dev, const void *data)
 {
