@@ -9,6 +9,12 @@
 #include "sched.h"
 
 #define IOWAIT_BOOST_MIN	(SCHED_CAPACITY_SCALE / 8)
+/*
+ * The boost holds while IO wakeups come at least this often. A fixed window
+ * rather than one tick: a 1-2 MB eMMC request takes 5-10 ms at ~200 MB/s, so
+ * with HZ=250 a tick-based reset dropped the boost between every two of them.
+ */
+#define IOWAIT_BOOST_WINDOW_NS	(10 * NSEC_PER_MSEC)
 
 struct sugov_tunables {
 	struct gov_attr_set	attr_set;
@@ -46,6 +52,7 @@ struct sugov_cpu {
 
 	bool			iowait_boost_pending;
 	unsigned int		iowait_boost;
+	u64			last_iowait;
 	u64			last_update;
 
 	unsigned long		util;
@@ -264,18 +271,23 @@ static void sugov_get_util(struct sugov_cpu *sg_cpu, unsigned long boost)
  * @time: the update time from the caller
  * @set_iowait_boost: true if an IO boost has been requested
  *
- * The IO wait boost of a task is disabled after a tick since the last update
- * of a CPU. If a new IO wait boost is requested after more then a tick, then
+ * The IO wait boost of a task is disabled IOWAIT_BOOST_WINDOW_NS after the last
+ * IO wakeup on a CPU. If a new IO wait boost is requested after that, then
  * we enable the boost starting from IOWAIT_BOOST_MIN, which improves energy
  * efficiency by ignoring sporadic wakeups from IO.
  */
 static bool sugov_iowait_reset(struct sugov_cpu *sg_cpu, u64 time,
 			       bool set_iowait_boost)
 {
-	s64 delta_ns = time - sg_cpu->last_update;
+	/*
+	 * Time since the last IO wakeup, not since the last update: a CPU
+	 * whose IO-bound task blocks again right after waking (dequeue,
+	 * IRQ and kworker activity) gets several updates per IO cycle.
+	 */
+	s64 delta_ns = time - sg_cpu->last_iowait;
 
-	/* Reset boost only if a tick has elapsed since last request */
-	if (delta_ns <= TICK_NSEC)
+	/* Reset boost only if the window has elapsed since the last request */
+	if (delta_ns <= IOWAIT_BOOST_WINDOW_NS)
 		return false;
 
 	sg_cpu->iowait_boost = set_iowait_boost ? IOWAIT_BOOST_MIN : 0;
@@ -295,7 +307,7 @@ static bool sugov_iowait_reset(struct sugov_cpu *sg_cpu, u64 time,
  * successive" wakeup from IO, ranging from IOWAIT_BOOST_MIN to the utilization
  * of the maximum OPP.
  *
- * To keep doubling, an IO boost has to be requested at least once per tick,
+ * To keep doubling, an IO boost has to be requested within the window,
  * otherwise we restart from the utilization of the minimum OPP.
  */
 static void sugov_iowait_boost(struct sugov_cpu *sg_cpu, u64 time,
@@ -303,14 +315,18 @@ static void sugov_iowait_boost(struct sugov_cpu *sg_cpu, u64 time,
 {
 	bool set_iowait_boost = flags & SCHED_CPUFREQ_IOWAIT;
 
-	/* Reset boost if the CPU appears to have been idle enough */
+	/* Reset boost if no IO wakeup was seen within the window */
 	if (sg_cpu->iowait_boost &&
-	    sugov_iowait_reset(sg_cpu, time, set_iowait_boost))
+	    sugov_iowait_reset(sg_cpu, time, set_iowait_boost)) {
+		if (set_iowait_boost)
+			sg_cpu->last_iowait = time;
 		return;
+	}
 
 	/* Boost only tasks waking up after IO */
 	if (!set_iowait_boost)
 		return;
+	sg_cpu->last_iowait = time;
 
 	/* Ensure boost doubles only one time at each request */
 	if (sg_cpu->iowait_boost_pending)
@@ -337,11 +353,8 @@ static void sugov_iowait_boost(struct sugov_cpu *sg_cpu, u64 time,
  * A CPU running a task which woken up after an IO operation can have its
  * utilization boosted to speed up the completion of those IO operations.
  * The IO boost value is increased each time a task wakes up from IO, in
- * sugov_iowait_boost(), and it's instead decreased by this function,
- * each time an increase has not been requested (!iowait_boost_pending).
- *
- * A CPU which also appears to have been idle for at least one tick has also
- * its IO boost utilization reset.
+ * sugov_iowait_boost(), and reset once no IO wakeup has been seen on the CPU
+ * for IOWAIT_BOOST_WINDOW_NS.
  *
  * This mechanism is designed to boost high frequently IO waiting tasks, while
  * being more conservative on tasks which does sporadic IO operations.
@@ -357,17 +370,13 @@ static unsigned long sugov_iowait_apply(struct sugov_cpu *sg_cpu, u64 time,
 	if (sugov_iowait_reset(sg_cpu, time, false))
 		return 0;
 
-	if (!sg_cpu->iowait_boost_pending) {
-		/*
-		 * No boost pending; reduce the boost value.
-		 */
-		sg_cpu->iowait_boost >>= 1;
-		if (sg_cpu->iowait_boost < IOWAIT_BOOST_MIN) {
-			sg_cpu->iowait_boost = 0;
-			return 0;
-		}
-	}
-
+	/*
+	 * Keep the boost while IO wakeups keep coming within the window;
+	 * sugov_iowait_reset() above drops it once the window has passed.
+	 * (Halving it on every update without a new request, as before, kills
+	 * it between two wakeups when the CPU sees several updates per IO
+	 * cycle - Exynos5420 eMMC: stuck at fmin, reads -20 %, 4k writes -30 %.)
+	 */
 	sg_cpu->iowait_boost_pending = false;
 
 	/*
