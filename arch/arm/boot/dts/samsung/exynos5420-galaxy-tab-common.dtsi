@@ -44,6 +44,25 @@
 		reg = <0x20000000 0xbfa00000>;
 	};
 
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/*
+		 * SBOOT's log buffers (its cmdline: sec_log=0x200000@0x26000000,
+		 * sec_tima_log=0x200000@0x26202000, sec_avc_log=0x40000@0x26404000).
+		 * The secure world keeps writing its TIMA log there while Linux
+		 * runs, so this must not be kernel memory. sec_log itself (up to
+		 * 0x261fffff) is already taken out of RAM by the sec_log= handling;
+		 * this covers sec_tima_log and sec_avc_log.
+		 */
+		sec-tima-log@26200000 {
+			reg = <0x26200000 0x240000>;
+			no-map;
+		};
+	};
+
 	firmware@2073000 {
 		compatible = "samsung,secure-firmware";
 		reg = <0x02073000 0x1000>;
