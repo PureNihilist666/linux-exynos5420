@@ -35,6 +35,8 @@ struct dwc3_exynos {
 
 	struct regulator	*vdd33;
 	struct regulator	*vdd10;
+
+	bool			keep_clocks;
 };
 
 static int dwc3_exynos_probe(struct platform_device *pdev)
@@ -51,6 +53,13 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
 
 	driver_data = of_device_get_match_data(dev);
 	exynos->dev = dev;
+	/*
+	 * Galaxy Tab S (Exynos5420) DRD 0 in peripheral mode: gating usbd300
+	 * in system suspend stalls the SoC (root cause unknown). The FSYS
+	 * domain is powered down in SLEEP mode anyway.
+	 */
+	exynos->keep_clocks = of_property_read_bool(dev->of_node,
+					"samsung,keep-clocks-in-suspend");
 	exynos->num_clks = driver_data->num_clks;
 	exynos->clk_names = (const char **)driver_data->clk_names;
 	exynos->suspend_clk_idx = driver_data->suspend_clk_idx;
@@ -228,6 +237,9 @@ static int dwc3_exynos_suspend(struct device *dev)
 	struct dwc3_exynos *exynos = dev_get_drvdata(dev);
 	int i;
 
+	if (exynos->keep_clocks)
+		return 0;
+
 	for (i = exynos->num_clks - 1; i >= 0; i--)
 		clk_disable_unprepare(exynos->clks[i]);
 
@@ -241,6 +253,9 @@ static int dwc3_exynos_resume(struct device *dev)
 {
 	struct dwc3_exynos *exynos = dev_get_drvdata(dev);
 	int i, ret;
+
+	if (exynos->keep_clocks)
+		return 0;
 
 	ret = regulator_enable(exynos->vdd33);
 	if (ret) {
