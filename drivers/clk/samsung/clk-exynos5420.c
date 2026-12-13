@@ -15,6 +15,7 @@
 #include <linux/of_address.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
+#include <linux/syscore_ops.h>
 
 #include "clk.h"
 #include "clk-cpu.h"
@@ -26,6 +27,8 @@
 #define DIV_CPU0		0x500
 #define DIV_CPU1		0x504
 #define GATE_BUS_CPU		0x700
+#define PWR_CTRL1		0x1020
+#define PWR_CTRL2		0x1024
 #define GATE_SCLK_CPU		0x800
 #define CLKOUT_CMU_CPU		0xa00
 #define SRC_MASK_CPERI		0x4300
@@ -140,6 +143,8 @@
 #define KPLL_CON0		0x28100
 #define SRC_KFC			0x28200
 #define DIV_KFC0		0x28500
+#define PWR_CTRL_KFC		0x29020
+#define PWR_CTRL2_KFC		0x29024
 
 /* NOTE: Must be equal to the last clock ID increased by one */
 #define CLKS_NR			(CLK_MOUT_ACLK400_WCORE + 1)
@@ -169,6 +174,10 @@ static const unsigned long exynos5x_clk_regs[] __initconst = {
 	DIV_CPU0,
 	DIV_CPU1,
 	GATE_BUS_CPU,
+	PWR_CTRL1,
+	PWR_CTRL2,
+	PWR_CTRL_KFC,
+	PWR_CTRL2_KFC,
 	GATE_SCLK_CPU,
 	CLKOUT_CMU_CPU,
 	APLL_CON0,
@@ -292,6 +301,15 @@ static const struct samsung_clk_reg_dump exynos5420_set_clksrc[] = {
 	{ .offset = GATE_BUS_DISP1,		.value = 0xffffffff, },
 	{ .offset = GATE_IP_PERIC,		.value = 0xffffffff, },
 	{ .offset = GATE_IP_PERIS,		.value = 0xffffffff, },
+	/*
+	 * The sleep entry stalls (SoC neither asleep nor awake, no wakeup) when
+	 * the dw_mmc controllers or SECKEY are clock gated: found by applying
+	 * mainline's gate values to the vendor kernel one register at a time.
+	 * Each of mmc0-2 needs both its bus clock and its card clock.
+	 */
+	{ .offset = GATE_BUS_PERIS1,		.value = 0xffffffff, },
+	{ .offset = GATE_IP_FSYS,		.value = 0xffffffff, },
+	{ .offset = GATE_TOP_SCLK_FSYS,		.value = 0xffffffff, },
 };
 
 /* list of all parent clocks */
@@ -1698,6 +1716,94 @@ static void __init exynos5420_g3d_bridge_init(struct samsung_clk_provider *ctx,
 		pr_warn("%s: failed to register VPLL notifier\n", __func__);
 }
 
+/*
+ * Idle clock-down, as the vendor kernel sets it at boot for both clusters:
+ * while every core of a cluster sits in WFI/WFE, the CMU divides the cluster
+ * clock (A15: ARM/ARM2 dividers by 8, A7: by 64) and steps it back up on the
+ * first wake-up (one ratio step after one standby period). Boot leaves only
+ * the WFI/WFE core masks set (0xff), clock-down itself off.
+ */
+static void __init exynos5x_idle_clock_down(void __iomem *base)
+{
+	u32 v;
+
+	v = readl(base + PWR_CTRL1);
+	v &= ~(GENMASK(30, 28) | GENMASK(18, 16) | BIT(9) | BIT(8));
+	v |= (7 << 28) | (7 << 16) | 0x3ff;	/* down ratios, DIV2/DIV1_DOWN_EN, cores */
+	writel(v, base + PWR_CTRL1);
+
+	v = readl(base + PWR_CTRL2);
+	v &= ~(GENMASK(25, 24) | GENMASK(23, 8) | 0x77);
+	/* UP_EN, standby, up ratios */
+	v |= BIT(25) | BIT(24) | (1 << 16) | (1 << 8) | (1 << 4) | (1 << 0);
+	writel(v, base + PWR_CTRL2);
+
+	v = readl(base + PWR_CTRL_KFC);
+	v &= ~(GENMASK(21, 16) | BIT(8));
+	v |= (0x3f << 16) | 0x1ff;
+	writel(v, base + PWR_CTRL_KFC);
+
+	v = readl(base + PWR_CTRL2_KFC);
+	v &= ~(BIT(24) | GENMASK(23, 8) | 0x7);
+	v |= BIT(24) | (1 << 16) | (1 << 8) | (1 << 0);
+	writel(v, base + PWR_CTRL2_KFC);
+}
+
+/*
+ * Clock state the Samsung secure firmware (SBOOT, Galaxy Tab S/Pro) expects at
+ * SMC_CMD_SLEEP, as the vendor kernel leaves it: mout_sclk_epll/rpll/vpll
+ * moved to FIN_PLL, then EPLL (audio), RPLL (display) and VPLL (GPU) stopped,
+ * and idle clock-down off in both cluster CMUs. With these muxes left on a
+ * stopped PLL the SoC never wakes up (reproduced on the vendor kernel by
+ * setting only SRC_TOP6 to the mainline value). Runs after the generic
+ * register save (registered before it), so the generic resume restores
+ * PWR_CTRL*, the PLLs and then SRC_TOP6.
+ */
+static void __iomem *exynos5x_sleep_base;
+
+static int exynos5x_secure_sleep_suspend(void *data)
+{
+	static const u32 pll_con0[] = { EPLL_CON0, RPLL_CON0, VPLL_CON0 };
+	void __iomem *base = exynos5x_sleep_base;
+	int i;
+
+	writel(readl(base + SRC_TOP6) & ~(BIT(4) | BIT(16) | BIT(20)),
+	       base + SRC_TOP6);
+	for (i = 0; i < ARRAY_SIZE(pll_con0); i++)
+		writel(readl(base + pll_con0[i]) & ~BIT(31), base + pll_con0[i]);
+
+	writel(readl(base + PWR_CTRL1) &
+	       ~(GENMASK(30, 28) | GENMASK(18, 16) | BIT(9) | BIT(8)),
+	       base + PWR_CTRL1);
+	writel(readl(base + PWR_CTRL2) &
+	       ~(GENMASK(25, 24) | GENMASK(23, 8) | 0x77), base + PWR_CTRL2);
+	writel(readl(base + PWR_CTRL_KFC) & ~(GENMASK(18, 16) | BIT(8)),
+	       base + PWR_CTRL_KFC);
+	writel(readl(base + PWR_CTRL2_KFC) & ~(BIT(24) | GENMASK(23, 8) | 0x7),
+	       base + PWR_CTRL2_KFC);
+	return 0;
+}
+
+static const struct syscore_ops exynos5x_secure_sleep_ops = {
+	.suspend = exynos5x_secure_sleep_suspend,
+};
+
+static struct syscore exynos5x_secure_sleep = {
+	.ops = &exynos5x_secure_sleep_ops,
+};
+
+static void __init exynos5x_secure_sleep_init(void __iomem *reg_base)
+{
+	struct device_node *fw;
+
+	fw = of_find_compatible_node(NULL, NULL, "samsung,secure-firmware");
+	if (!fw)
+		return;
+	of_node_put(fw);
+	exynos5x_sleep_base = reg_base;
+	register_syscore(&exynos5x_secure_sleep);
+}
+
 static void __init exynos5x_clk_init(struct device_node *np,
 		enum exynos5x_soc soc)
 {
@@ -1772,6 +1878,10 @@ static void __init exynos5x_clk_init(struct device_node *np,
 				ARRAY_SIZE(exynos5800_cpu_clks));
 	}
 
+	exynos5x_idle_clock_down(reg_base);
+
+	/* before the generic sleep init: its syscore op must save first */
+	exynos5x_secure_sleep_init(reg_base);
 	samsung_clk_extended_sleep_init(reg_base,
 		exynos5x_clk_regs, ARRAY_SIZE(exynos5x_clk_regs),
 		exynos5420_set_clksrc, ARRAY_SIZE(exynos5420_set_clksrc));
