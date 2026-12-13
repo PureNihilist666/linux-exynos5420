@@ -10,3 +10,4 @@ Samsung SoC
    gpio
    bootloader-interface
    overview
+   galaxy-tab-s/index
