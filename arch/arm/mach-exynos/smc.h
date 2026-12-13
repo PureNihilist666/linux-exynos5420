@@ -44,5 +44,22 @@ extern void exynos_smc(u32 cmd, u32 arg1, u32 arg2, u32 arg3);
 
 /* Power State required for SMC_CMD_SAVE and SMC_CMD_SHUTDOWN */
 #define SMC_POWERSTATE_IDLE	0x1
+#define SMC_POWERSTATE_SWITCH	0x2
+
+/*
+ * Exynos5420 non-secure SYSRAM (0x02073000) layout used by the secure
+ * firmware's boot dispatcher for cluster switching (stock 3.4 bL_control.c).
+ */
+#define EXYNOS_NS_SWITCH_ADDR		0x18	/* inbound entry (phys) */
+#define EXYNOS_NS_CPU_STATE(n)		(0x28 + 4 * (n))	/* boot flags */
+#define EXYNOS_NS_GIC_FLAG(n)		(0x38 + 4 * (n))	/* fw "alive" */
+#define EXYNOS_NS_DIRECT_GO_FLAG	0x20	/* AFTR magic: wake into ... */
+#define EXYNOS_NS_DIRECT_GO_ADDR	0x24	/* ... this address (phys) */
+
+/* CPU_STATE boot flag bits */
+#define EXYNOS_CPU_STATE_BOOT_MASK		0x1f	/* reset/hotplug/... modes */
+#define EXYNOS_CPU_STATE_CORE_SWITCH		(1 << 4)
+#define EXYNOS_CPU_STATE_WAIT_FOR_OB_L2FLUSH	(1 << 5)
+#define EXYNOS_CPU_STATE_SWITCH_MASK		0x3f
 
 #endif

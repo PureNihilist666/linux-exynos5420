@@ -7,6 +7,8 @@ obj-$(CONFIG_ARCH_EXYNOS)	+= exynos.o exynos-smc.o firmware.o
 
 obj-$(CONFIG_EXYNOS_CPU_SUSPEND) += pm.o sleep.o
 obj-$(CONFIG_PM_SLEEP)		+= suspend.o
+obj-$(CONFIG_PM_SLEEP)		+= cluster-switch.o cluster-switch-asm.o
+CFLAGS_cluster-switch.o		+= -march=armv7-a
 
 obj-$(CONFIG_SMP)		+= platsmp.o headsmp.o
 

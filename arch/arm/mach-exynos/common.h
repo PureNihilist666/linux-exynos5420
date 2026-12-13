@@ -9,6 +9,8 @@
 #ifndef __ARCH_ARM_MACH_EXYNOS_COMMON_H
 #define __ARCH_ARM_MACH_EXYNOS_COMMON_H
 
+#include <linux/errno.h>
+#include <linux/types.h>
 #include <linux/platform_data/cpuidle-exynos.h>
 
 #define EXYNOS3250_SOC_ID	0xE3472000
@@ -127,6 +129,24 @@ void exynos_clear_boot_flag(unsigned int cpu, unsigned int mode);
 extern void __init exynos_pm_init(void);
 #else
 static inline void exynos_pm_init(void) {}
+#endif
+
+/* Exynos5420 single-CPU cluster switch (cluster-switch.c, -asm.S) */
+#ifdef CONFIG_PM_SLEEP
+extern u32 cs_go;
+void exynos_cs_inbound(void);
+void exynos_cs_park(void);
+void __noreturn exynos_cs_finish_tail(u32 *go, void __iomem *pmu,
+				      u32 core_cfg_off, u32 shutdown);
+int exynos5420_switch_cluster(unsigned int target, bool in_suspend);
+bool exynos5420_cs_suspend_enabled(void);
+#else
+static inline int exynos5420_switch_cluster(unsigned int target,
+					    bool in_suspend)
+{
+	return -ENODEV;
+}
+static inline bool exynos5420_cs_suspend_enabled(void) { return false; }
 #endif
 
 extern void exynos_cpu_resume(void);
