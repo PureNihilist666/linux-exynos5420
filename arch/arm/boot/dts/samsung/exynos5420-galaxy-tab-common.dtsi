@@ -139,6 +139,390 @@
 		pinctrl-0 = <&tf_en>;
 	};
 
+	/*
+	 * LPDDR3, 3 GiB (part number unknown). The timings are derived from the
+	 * vendor DREX registers (exynos5420_bus_mif.c, also what SBOOT programs
+	 * for 800 MHz): with these values exynos5422-dmc reproduces the vendor
+	 * TIMINGROW/DATA/POWER fields at every OPP, except tRCD, which comes out
+	 * one cycle longer at 800/732/532 MHz.
+	 */
+	lpddr3: lpddr3 {
+		compatible = "jedec,lpddr3";
+
+		tRFC-min-tck = <17>;
+		tRRD-min-tck = <2>;
+		tRPab-min-tck = <3>;
+		tRPpb-min-tck = <2>;
+		tRCD-min-tck = <3>;
+		tRC-min-tck = <7>;
+		tRAS-min-tck = <5>;
+		tWTR-min-tck = <2>;
+		tWR-min-tck = <6>;
+		tRTP-min-tck = <2>;
+		tW2W-C2C-min-tck = <0>;
+		tR2R-C2C-min-tck = <0>;
+		tWL-min-tck = <6>;
+		tDQSCK-min-tck = <5>;
+		tRL-min-tck = <12>;
+		tFAW-min-tck = <5>;
+		tXSR-min-tck = <14>;
+		tXP-min-tck = <2>;
+		tCKE-min-tck = <2>;
+		tCKESR-min-tck = <2>;
+		tMRD-min-tck = <5>;
+
+		timings-0 {
+			compatible = "jedec,lpddr3-timings";
+			max-freq = <800000000>;
+			min-freq = <200000000>;
+			tRFC = <64544>;
+			tRRD = <5638>;
+			tRPab = <11278>;
+			tRPpb = <11278>;
+			tRCD = <11278>;
+			tRC = <33023>;
+			tRAS = <22555>;
+			tWTR = <3003>;
+			tWR = <7500>;
+			tRTP = <3003>;
+			tW2W-C2C = <0>;
+			tR2R-C2C = <0>;
+			tFAW = <24589>;
+			tXSR = <69667>;
+			tXP = <3003>;
+			tCKE = <3003>;
+			tCKESR = <3003>;
+			tMRD = <6831>;
+		};
+	};
+
+	/*
+	 * MIF: vendor frequencies and base voltages; the ASV driver lowers them
+	 * per chip group (vendor 733/667/533 MHz are the PLL's 732/666/532).
+	 * 160 MHz is left out (freezes the Tab Pro, same SoC).
+	 */
+	dmc_opp_table: opp-table-dmc {
+		compatible = "operating-points-v2";
+
+		opp-200000000 {
+			opp-hz = /bits/ 64 <200000000>;
+			opp-microvolt = <875000>;
+		};
+		opp-266000000 {
+			opp-hz = /bits/ 64 <266000000>;
+			opp-microvolt = <875000>;
+		};
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+			opp-microvolt = <887500>;
+		};
+		opp-532000000 {
+			opp-hz = /bits/ 64 <532000000>;
+			opp-microvolt = <937500>;
+		};
+		opp-666000000 {
+			opp-hz = /bits/ 64 <666000000>;
+			opp-microvolt = <1012500>;
+		};
+		opp-732000000 {
+			opp-hz = /bits/ 64 <732000000>;
+			opp-microvolt = <1037500>;
+		};
+		opp-800000000 {
+			opp-hz = /bits/ 64 <800000000>;
+			opp-suspend;
+			opp-microvolt = <1050000>;
+		};
+	};
+
+	/*
+	 * INT bus levels (vendor exynos5420_bus_int.c, WQXGA): WCORE 400 (SPLL via
+	 * the sw mux) / 333 / 222 / 133 MHz (CPLL), with the INT voltage; the other
+	 * buses follow its level (passive governor, matched from the lowest level
+	 * up) at the vendor rate for that level or the closest exact rate below it.
+	 * NOC is the exception: its lowest level is 75 MHz (vendor 67 from MPLL).
+	 * MFC stays at 333 MHz (the vendor MFC driver sets it, not INT devfreq).
+	 */
+	bus_disp1_opp_table: opp-table-bus-disp1 {
+		compatible = "operating-points-v2";
+
+		opp-200000000 {
+			opp-hz = /bits/ 64 <200000000>;
+		};
+
+		opp-300000000 {
+			opp-hz = /bits/ 64 <300000000>;
+		};
+
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_disp1_fimd_opp_table: opp-table-bus-disp1-fimd {
+		compatible = "operating-points-v2";
+
+		opp-200000000 {
+			opp-hz = /bits/ 64 <200000000>;
+		};
+
+		opp-300000000 {
+			opp-hz = /bits/ 64 <300000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_fsys_opp_table: opp-table-bus-fsys {
+		compatible = "operating-points-v2";
+
+		opp-100000000 {
+			opp-hz = /bits/ 64 <100000000>;
+		};
+
+		opp-150000000 {
+			opp-hz = /bits/ 64 <150000000>;
+		};
+
+		opp-200000000 {
+			opp-hz = /bits/ 64 <200000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_fsys2_opp_table: opp-table-bus-fsys2 {
+		compatible = "operating-points-v2";
+
+		opp-100000000 {
+			opp-hz = /bits/ 64 <100000000>;
+		};
+
+		opp-150000000 {
+			opp-hz = /bits/ 64 <150000000>;
+		};
+
+		opp-200000000 {
+			opp-hz = /bits/ 64 <200000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_fsys_apb_opp_table: opp-table-bus-fsys-apb {
+		compatible = "operating-points-v2";
+
+		opp-100000000 {
+			opp-hz = /bits/ 64 <100000000>;
+		};
+
+		opp-120000000 {
+			opp-hz = /bits/ 64 <120000000>;
+		};
+
+		opp-150000000 {
+			opp-hz = /bits/ 64 <150000000>;
+		};
+
+		opp-200000000 {
+			opp-hz = /bits/ 64 <200000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_g2d_opp_table: opp-table-bus-g2d {
+		compatible = "operating-points-v2";
+
+		opp-83250000 {
+			opp-hz = /bits/ 64 <83250000>;
+		};
+
+		opp-166500000 {
+			opp-hz = /bits/ 64 <166500000>;
+		};
+
+		opp-222000000 {
+			opp-hz = /bits/ 64 <222000000>;
+		};
+
+		opp-333000000 {
+			opp-hz = /bits/ 64 <333000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_g2d_acp_opp_table: opp-table-bus-g2d-acp {
+		compatible = "operating-points-v2";
+
+		opp-66500000 {
+			opp-hz = /bits/ 64 <66500000>;
+		};
+
+		opp-177333334 {
+			opp-hz = /bits/ 64 <177333334>;
+		};
+
+		opp-266000000 {
+			opp-hz = /bits/ 64 <266000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_gen_opp_table: opp-table-bus-gen {
+		compatible = "operating-points-v2";
+
+		opp-88666667 {
+			opp-hz = /bits/ 64 <88666667>;
+		};
+
+		opp-133000000 {
+			opp-hz = /bits/ 64 <133000000>;
+		};
+
+		opp-177333334 {
+			opp-hz = /bits/ 64 <177333334>;
+		};
+
+		opp-266000000 {
+			opp-hz = /bits/ 64 <266000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_gscl_scaler_opp_table: opp-table-bus-gscl-scaler {
+		compatible = "operating-points-v2";
+
+		opp-75000000 {
+			opp-hz = /bits/ 64 <75000000>;
+		};
+
+		opp-200000000 {
+			opp-hz = /bits/ 64 <200000000>;
+		};
+
+		opp-300000000 {
+			opp-hz = /bits/ 64 <300000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_jpeg_opp_table: opp-table-bus-jpeg {
+		compatible = "operating-points-v2";
+
+		opp-75000000 {
+			opp-hz = /bits/ 64 <75000000>;
+		};
+
+		opp-200000000 {
+			opp-hz = /bits/ 64 <200000000>;
+		};
+
+		opp-300000000 {
+			opp-hz = /bits/ 64 <300000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_jpeg_apb_opp_table: opp-table-bus-jpeg-apb {
+		compatible = "operating-points-v2";
+
+		opp-83250000 {
+			opp-hz = /bits/ 64 <83250000>;
+		};
+
+		opp-111000000 {
+			opp-hz = /bits/ 64 <111000000>;
+		};
+
+		opp-133200000 {
+			opp-hz = /bits/ 64 <133200000>;
+		};
+
+		opp-166500000 {
+			opp-hz = /bits/ 64 <166500000>;
+			opp-suspend;
+		};
+	};
+
+	bus_mfc_opp_table: opp-table-bus-mfc {
+		compatible = "operating-points-v2";
+
+		opp-333000000 {
+			opp-hz = /bits/ 64 <333000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_mscl_opp_table: opp-table-bus-mscl {
+		compatible = "operating-points-v2";
+
+		opp-83250000 {
+			opp-hz = /bits/ 64 <83250000>;
+		};
+
+		opp-222000000 {
+			opp-hz = /bits/ 64 <222000000>;
+		};
+
+		opp-333000000 {
+			opp-hz = /bits/ 64 <333000000>;
+		};
+
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_noc_opp_table: opp-table-bus-noc {
+		compatible = "operating-points-v2";
+
+		opp-75000000 {
+			opp-hz = /bits/ 64 <75000000>;
+		};
+
+		opp-85714286 {
+			opp-hz = /bits/ 64 <85714286>;
+		};
+
+		opp-100000000 {
+			opp-hz = /bits/ 64 <100000000>;
+			opp-suspend;
+		};
+	};
+
+	bus_peri_opp_table: opp-table-bus-peri {
+		compatible = "operating-points-v2";
+
+		opp-66600000 {
+			opp-hz = /bits/ 64 <66600000>;
+			opp-suspend;
+		};
+	};
+
+	bus_wcore_opp_table: opp-table-bus-wcore {
+		compatible = "operating-points-v2";
+
+		opp-133200000 {
+			opp-hz = /bits/ 64 <133200000>;
+			opp-microvolt = <925000>;
+		};
+
+		opp-222000000 {
+			opp-hz = /bits/ 64 <222000000>;
+			opp-microvolt = <950000>;
+		};
+
+		opp-333000000 {
+			opp-hz = /bits/ 64 <333000000>;
+			opp-microvolt = <950000>;
+		};
+
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+			opp-suspend;
+			opp-microvolt = <987500>;
+		};
+	};
+
 	mmc1_pwrseq: pwrseq {
 		compatible = "mmc-pwrseq-simple";
 		reset-gpios = <&gpy7 7 GPIO_ACTIVE_LOW>;
@@ -1018,3 +1402,164 @@
 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
 	};
 };
+
+/* INT bus scaling: WCORE carries the INT voltage, the other buses follow it */
+&bus_disp1 {
+	clocks = <&clock CLK_MOUT_SW_ACLK400>;
+	operating-points-v2 = <&bus_disp1_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_disp1_fimd {
+	clocks = <&clock CLK_DOUT_ACLK300_DISP1>;
+	operating-points-v2 = <&bus_disp1_fimd_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_fsys {
+	clocks = <&clock CLK_DOUT_ACLK200_FSYS>;
+	operating-points-v2 = <&bus_fsys_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_fsys2 {
+	clocks = <&clock CLK_DOUT_ACLK200_FSYS2>;
+	operating-points-v2 = <&bus_fsys2_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_fsys_apb {
+	clocks = <&clock CLK_DOUT_PCLK200_FSYS>;
+	operating-points-v2 = <&bus_fsys_apb_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_g2d {
+	clocks = <&clock CLK_DOUT_ACLK333_G2D>;
+	operating-points-v2 = <&bus_g2d_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_g2d_acp {
+	clocks = <&clock CLK_DOUT_ACLK266_G2D>;
+	operating-points-v2 = <&bus_g2d_acp_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_gen {
+	clocks = <&clock CLK_DOUT_ACLK266>;
+	operating-points-v2 = <&bus_gen_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_gscl_scaler {
+	clocks = <&clock CLK_DOUT_ACLK300_GSCL>;
+	operating-points-v2 = <&bus_gscl_scaler_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_jpeg {
+	clocks = <&clock CLK_DOUT_ACLK300_JPEG>;
+	operating-points-v2 = <&bus_jpeg_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_jpeg_apb {
+	clocks = <&clock CLK_DOUT_ACLK166>;
+	operating-points-v2 = <&bus_jpeg_apb_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_mfc {
+	clocks = <&clock CLK_DOUT_ACLK333>;
+	operating-points-v2 = <&bus_mfc_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_mscl {
+	clocks = <&clock CLK_MOUT_SW_ACLK400_MSCL>;
+	operating-points-v2 = <&bus_mscl_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_noc {
+	clocks = <&clock CLK_DOUT_ACLK100_NOC>;
+	operating-points-v2 = <&bus_noc_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_peri {
+	clocks = <&clock CLK_DOUT_ACLK66>;
+	operating-points-v2 = <&bus_peri_opp_table>;
+	devfreq = <&bus_wcore>;
+	status = "okay";
+};
+
+&bus_wcore {
+	clocks = <&clock CLK_MOUT_SW_ACLK400_WCORE>;
+	/* the divider branch from CPLL as on the vendor kernel (SBOOT leaves MPLL) */
+	assigned-clocks = <&clock CLK_MOUT_ACLK400_WCORE>;
+	assigned-clock-parents = <&clock CLK_MOUT_SCLK_CPLL>;
+	operating-points-v2 = <&bus_wcore_opp_table>;
+	devfreq-events = <&nocp_mem0_0>, <&nocp_mem0_1>,
+			 <&nocp_mem1_0>, <&nocp_mem1_1>;
+	vdd-supply = <&buck3_reg>;
+	exynos,saturation-ratio = <100>;
+	status = "okay";
+};
+
+&nocp_mem0_0 {
+	status = "okay";
+};
+
+&nocp_mem0_1 {
+	status = "okay";
+};
+
+&nocp_mem1_0 {
+	status = "okay";
+};
+
+&nocp_mem1_1 {
+	status = "okay";
+};
+
+&dmc {
+	devfreq-events = <&ppmu_event3_dmc0_0>, <&ppmu_event3_dmc0_1>,
+			 <&ppmu_event3_dmc1_0>, <&ppmu_event3_dmc1_1>;
+	device-handle = <&lpddr3>;
+	operating-points-v2 = <&dmc_opp_table>;
+	vdd-supply = <&buck1_reg>;
+	status = "okay";
+};
+
+&ppmu_dmc0_0 {
+	status = "okay";
+};
+
+&ppmu_dmc0_1 {
+	status = "okay";
+};
+
+&ppmu_dmc1_0 {
+	status = "okay";
+};
+
+&ppmu_dmc1_1 {
+	status = "okay";
+};
+
