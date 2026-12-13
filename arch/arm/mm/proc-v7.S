@@ -181,6 +181,25 @@ SYM_TYPED_FUNC_START(cpu_v7_do_resume)
 	mcr	p15, 0, r5, c10, c2, 1	@ write NMRR
 #endif	/* CONFIG_MMU */
 	mrc	p15, 0, r4, c1, c0, 1	@ Read Auxiliary control register
+#ifdef CONFIG_ARCH_EXYNOS
+	/*
+	 * Exynos5420 cluster switch: a context saved on a Cortex-A15 can be
+	 * resumed on a Cortex-A7 (and back), in Non-secure state. The other
+	 * core type's ACTLR value is not valid here (stock Samsung 3.4 skipped
+	 * this restore under CONFIG_BL_SWITCHER). On A15/A7 restore only the
+	 * SMP bit (bit 6 on both): r9 = cur | (saved & SMP). Other cores keep
+	 * the full restore (bit 6 means something else on e.g. Cortex-A8).
+	 */
+	mrc	p15, 0, r5, c0, c0, 0	@ MIDR
+	ldr	r6, =0xff0ffff0		@ implementer, architecture, part
+	and	r5, r5, r6
+	ldr	r6, =0x410fc070		@ Cortex-A7
+	teq	r5, r6
+	ldrne	r6, =0x410fc0f0		@ Cortex-A15
+	teqne	r5, r6
+	andeq	r9, r9, #(1 << 6)	@ saved SMP bit only
+	orreq	r9, r9, r4		@ merged into the current value
+#endif
 	teq	r4, r9			@ Is it already set?
 	mcrne	p15, 0, r9, c1, c0, 1	@ No, so write it
 	mcr	p15, 0, r10, c1, c0, 2	@ Co-processor access control
