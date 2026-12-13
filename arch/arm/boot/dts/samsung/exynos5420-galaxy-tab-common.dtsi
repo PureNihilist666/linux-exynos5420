@@ -794,6 +794,9 @@
 			};
 
 			/*
+			 * LDO4/9/10/11/23/27 are PWREN-controlled on stock (off in
+			 * suspend, s2mps11_opmode_data STANDBY), like BUCK1-4/6.
+			 */
 			ldo4_reg: LDO4 {
 				regulator-name = "VDD_ADC_1V8";
 				regulator-min-microvolt = <1800000>;
@@ -802,7 +805,7 @@
 				regulator-boot-on;
 
 				regulator-state-mem {
-					regulator-on-in-suspend;
+					regulator-off-in-suspend;
 				};
 			};
 
@@ -852,7 +855,7 @@
 				regulator-boot-on;
 
 				regulator-state-mem {
-					regulator-on-in-suspend;
+					regulator-off-in-suspend;
 				};
 			};
 
@@ -864,7 +867,7 @@
 				regulator-boot-on;
 
 				regulator-state-mem {
-					regulator-on-in-suspend;
+					regulator-off-in-suspend;
 				};
 			};
 
@@ -876,7 +879,7 @@
 				regulator-boot-on;
 
 				regulator-state-mem {
-					regulator-on-in-suspend;
+					regulator-off-in-suspend;
 				};
 			};
 
@@ -997,7 +1000,7 @@
 				regulator-always-on;
 
 				regulator-state-mem {
-					regulator-on-in-suspend;
+					regulator-off-in-suspend;
 				};
 			};
 
@@ -1035,7 +1038,7 @@
 				regulator-always-on;
 
 				regulator-state-mem {
-					regulator-on-in-suspend;
+					regulator-off-in-suspend;
 				};
 			};
 
