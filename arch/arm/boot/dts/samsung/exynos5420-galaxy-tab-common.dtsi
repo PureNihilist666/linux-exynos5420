@@ -712,7 +712,7 @@
 				regulator-boot-on;
 
 				regulator-state-mem {
-					regulator-off-in-suspend;
+					regulator-on-in-suspend;
 				};
 
 			};
@@ -754,6 +754,8 @@
 				regulator-name = "VDD_CAM_ISP_1V0";
 				regulator-min-microvolt = <750000>;
 				regulator-max-microvolt = <3550000>;
+				/* stock leaves it on (bootloader state); keep it */
+				regulator-always-on;
 			};
 
 			ldo1_reg: LDO1 {
@@ -781,11 +783,17 @@
 				regulator-max-microvolt = <1800000>;
 				regulator-always-on;
 
+				/*
+				 * eMMC VCCQ: keep it in sleep (the vendor kernel never
+				 * touches it). Cutting it with VCC still up left the
+				 * eMMC failing HS400 reads until a full power-off.
+				 */
 				regulator-state-mem {
-					regulator-off-in-suspend;
+					regulator-on-in-suspend;
 				};
 			};
 
+			/*
 			ldo4_reg: LDO4 {
 				regulator-name = "VDD_ADC_1V8";
 				regulator-min-microvolt = <1800000>;
@@ -891,7 +899,7 @@
 				regulator-boot-on;
 
 				regulator-state-mem {
-					regulator-off-in-suspend;
+					regulator-on-in-suspend;
 				};
 			};
 
@@ -938,6 +946,8 @@
 				regulator-name = "VDD_LDO18";
 				regulator-min-microvolt = <1800000>;
 				regulator-max-microvolt = <1800000>;
+				/* stock leaves it on (bootloader state); keep it */
+				regulator-always-on;
 			};
 
 			ldo19_reg: LDO19 {
@@ -1364,6 +1374,11 @@
 &usbdrd3_0 {
 	vdd33-supply = <&ldo9_reg>;
 	vdd10-supply = <&ldo11_reg>;
+	/*
+	 * Gating usbd300 in system suspend stalls the SoC, cable attached or
+	 * not (peripheral mode with a bound gadget; root cause still open).
+	 */
+	samsung,keep-clocks-in-suspend;
 };
 
 &usbdrd3_1 {
@@ -1597,3 +1612,13 @@
 	status = "okay";
 };
 
+/*
+ * The A7 (KFC) cores come out of the bootloader with an uninitialised
+ * CNTVOFF (virtual counter ~380 years off the A15s', CNTFRQ 0), and the
+ * kernel runs in non-secure SVC so it can't fix it.  Anything on the arch
+ * timer (sched_clock, delay loop, per-cpu tick) breaks as soon as it runs on
+ * the A7 cluster.  Use the SoC-wide MCT for all of it, like the vendor kernel.
+ */
+&timer {
+	status = "disabled";
+};

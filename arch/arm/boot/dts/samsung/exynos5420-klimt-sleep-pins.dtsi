@@ -1,0 +1,165 @@
+/*
+ * Pin states in sleep (power-down mode), from the vendor klimt board file
+ * (board-klimt-gpio.c sleep_gpio_table_latest, KLIMT_WIFI). Config-only
+ * hogs on each controller: no pin function is claimed, only CON_PDN/PUD_PDN.
+ * The alive bank (gpx) keeps its normal state in sleep and has no PDN config.
+ */
+
+&pinctrl_0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&sleep0_in_pd>, <&sleep0_out0_nopull>, <&sleep0_prev_nopull>;
+
+	sleep0_in_pd: sleep0-in-pd-pins {
+		samsung,pins = "gpy7-1", "gpy7-2", "gpy7-3";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_INPUT>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_DOWN>;
+	};
+
+	sleep0_out0_nopull: sleep0-out0-nopull-pins {
+		samsung,pins = "gpy7-0";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_OUT0>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	sleep0_prev_nopull: sleep0-prev-nopull-pins {
+		samsung,pins = "gpy7-4", "gpy7-5", "gpy7-6", "gpy7-7";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&sleep1_in_pd>, <&sleep1_in_nopull>, <&sleep1_out0_nopull>, <&sleep1_prev_nopull>;
+
+	sleep1_in_pd: sleep1-in-pd-pins {
+		samsung,pins = "gpc1-2", "gpc1-7", "gpc2-0", "gpc2-1", "gpc2-2", "gpc2-3",
+				"gpc2-4", "gpc2-5", "gpc2-6", "gpc4-0", "gpc4-1", "gpd1-0",
+				"gpd1-1", "gpd1-2", "gpd1-3", "gpd1-4", "gpd1-5", "gpd1-6",
+				"gpd1-7", "gpy0-0", "gpy0-2", "gpy0-3", "gpy0-4", "gpy0-5",
+				"gpy1-0", "gpy1-1", "gpy1-2", "gpy1-3", "gpy2-1", "gpy2-2",
+				"gpy2-3", "gpy2-4", "gpy2-5", "gpy3-2", "gpy3-3", "gpy3-4",
+				"gpy3-5", "gpy3-6", "gpy3-7", "gpy4-0", "gpy4-1", "gpy4-2",
+				"gpy4-3", "gpy4-4", "gpy4-5", "gpy4-6", "gpy4-7", "gpy5-0",
+				"gpy5-1", "gpy5-2", "gpy5-3", "gpy5-4", "gpy5-5", "gpy5-6",
+				"gpy5-7", "gpy6-0", "gpy6-1", "gpy6-2", "gpy6-3", "gpy6-4",
+				"gpy6-5", "gpy6-6", "gpy6-7";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_INPUT>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_DOWN>;
+	};
+
+	sleep1_in_nopull: sleep1-in-nopull-pins {
+		samsung,pins = "gpc1-1", "gpc1-3", "gpc1-4", "gpc1-5", "gpc1-6", "gpy0-1";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_INPUT>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	sleep1_out0_nopull: sleep1-out0-nopull-pins {
+		samsung,pins = "gpc1-0";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_OUT0>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	sleep1_prev_nopull: sleep1-prev-nopull-pins {
+		samsung,pins = "gpc0-0", "gpc0-1", "gpc0-2", "gpc0-3", "gpc0-4", "gpc0-5",
+				"gpc0-6", "gpc0-7", "gpc3-0", "gpc3-1", "gpc3-2", "gpc3-3",
+				"gpy2-0", "gpy3-0", "gpy3-1";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&sleep2_in_pd>, <&sleep2_in_nopull>, <&sleep2_out0_pd>, <&sleep2_out0_nopull>, <&sleep2_out1_nopull>, <&sleep2_prev_nopull>;
+
+	sleep2_in_pd: sleep2-in-pd-pins {
+		samsung,pins = "gpe0-3", "gpe0-6", "gpe0-7", "gpe1-0", "gpe1-1", "gpf0-0",
+				"gpf0-1", "gpf0-2", "gpf0-3", "gpf0-4", "gpf0-5", "gpf1-0",
+				"gpf1-1", "gpf1-2", "gpf1-3", "gpf1-4", "gpf1-5", "gpf1-6",
+				"gpf1-7", "gpg0-0", "gpg0-3", "gpg0-4", "gpg0-5", "gpg1-0",
+				"gpg1-3", "gpg1-4", "gpg1-5", "gpg1-6", "gpg1-7", "gpj4-0",
+				"gpj4-1";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_INPUT>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_DOWN>;
+	};
+
+	sleep2_in_nopull: sleep2-in-nopull-pins {
+		samsung,pins = "gpg0-2";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_INPUT>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	sleep2_out0_pd: sleep2-out0-pd-pins {
+		samsung,pins = "gpg1-2";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_OUT0>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_DOWN>;
+	};
+
+	sleep2_out0_nopull: sleep2-out0-nopull-pins {
+		samsung,pins = "gpe0-2", "gpe0-4", "gpe0-5";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_OUT0>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	sleep2_out1_nopull: sleep2-out1-nopull-pins {
+		samsung,pins = "gpj4-2", "gpj4-3";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_OUT1>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	sleep2_prev_nopull: sleep2-prev-nopull-pins {
+		samsung,pins = "gpe0-0", "gpe0-1", "gpg0-1", "gpg0-6", "gpg0-7", "gpg1-1",
+				"gpg2-0", "gpg2-1";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&sleep3_in_pd>, <&sleep3_in_nopull>, <&sleep3_in_pu>, <&sleep3_out0_nopull>, <&sleep3_out1_nopull>, <&sleep3_prev_pd>;
+
+	sleep3_in_pd: sleep3-in-pd-pins {
+		samsung,pins = "gpa0-6", "gpa1-0", "gpa1-1", "gpa1-4", "gpa1-5", "gpa2-0",
+				"gpa2-1", "gpa2-2", "gpa2-3", "gpb0-0", "gpb0-1", "gpb0-2",
+				"gpb1-3", "gpb2-0", "gpb3-0", "gpb3-1", "gpb3-2", "gpb3-3",
+				"gpb4-0", "gpb4-1", "gph0-6";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_INPUT>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_DOWN>;
+	};
+
+	sleep3_in_nopull: sleep3-in-nopull-pins {
+		samsung,pins = "gpa0-0", "gpa0-2", "gpa1-2", "gpa1-3", "gpb0-3", "gpb0-4",
+				"gpb1-0", "gpb2-2", "gpb2-3", "gpb3-4", "gpb3-5", "gpb3-6",
+				"gpb3-7", "gph0-0", "gph0-1", "gph0-2", "gph0-3", "gph0-4";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_INPUT>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	sleep3_in_pu: sleep3-in-pu-pins {
+		samsung,pins = "gpa0-1", "gpa0-3", "gpa0-4", "gpa0-5";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_INPUT>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_UP>;
+	};
+
+	sleep3_out0_nopull: sleep3-out0-nopull-pins {
+		samsung,pins = "gpa2-4", "gpa2-5", "gpa2-7", "gpb1-1", "gpb1-2", "gpb1-4",
+				"gpb2-1", "gph0-5", "gph0-7";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_OUT0>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	sleep3_out1_nopull: sleep3-out1-nopull-pins {
+		samsung,pins = "gpa0-7";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_OUT1>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	sleep3_prev_pd: sleep3-prev-pd-pins {
+		samsung,pins = "gpa2-6";
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_DOWN>;
+	};
+};
+/* skipped (alive bank): gpx3-6 */

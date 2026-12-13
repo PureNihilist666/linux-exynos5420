@@ -271,3 +271,5 @@
 &battery {
 	charge-full-design-microamp-hours = <4900000>;
 };
+
+#include "exynos5420-klimt-sleep-pins.dtsi"
