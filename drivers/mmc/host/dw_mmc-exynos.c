@@ -263,7 +263,8 @@ static int dw_mci_exynos_resume_noirq(struct device *dev)
 	return 0;
 }
 
-static void dw_mci_exynos_config_hs400(struct dw_mci *host, u32 timing)
+static void dw_mci_exynos_config_hs400(struct dw_mci *host, u32 timing,
+				       bool enhanced_strobe)
 {
 	struct dw_mci_exynos_priv_data *priv = host->priv;
 	u32 dqs, strobe;
@@ -286,6 +287,16 @@ static void dw_mci_exynos_config_hs400(struct dw_mci *host, u32 timing)
 	if (timing == MMC_TIMING_MMC_HS400) {
 		dqs |= DATA_STROBE_EN;
 		strobe = DQS_CTRL_RD_DELAY(strobe, priv->dqs_delay);
+		if (enhanced_strobe) {
+			/*
+			 * As the vendor kernel does in "STROBE ENHANCED" mode:
+			 * command responses are latched by the strobe as well,
+			 * FIFO clock delay 2.
+			 */
+			dqs |= RESP_RCLK_MODE;
+			strobe = (strobe & ~DQS_CTRL_FIFO_CLK_DELAY(3)) |
+				 DQS_CTRL_FIFO_CLK_DELAY(2);
+		}
 	} else if (timing == MMC_TIMING_UHS_SDR104) {
 		dqs &= 0xffffff00;
 	} else {
@@ -364,7 +375,7 @@ static void dw_mci_exynos_set_ios(struct dw_mci *host, struct mmc_ios *ios)
 	dw_mci_exynos_set_clksel_timing(host, clksel);
 
 	/* Configure setting for HS400 */
-	dw_mci_exynos_config_hs400(host, timing);
+	dw_mci_exynos_config_hs400(host, timing, ios->enhanced_strobe);
 
 	/* Configure clock rate */
 	dw_mci_exynos_adjust_clock(host, wanted);

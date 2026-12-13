@@ -1809,6 +1809,22 @@ ciu_out:
 	return ret;
 }
 
+/*
+ * HS400 Enhanced Strobe: the core switches the card and sets
+ * ios->enhanced_strobe after the HS400 timing change; rerun the platform's
+ * set_ios hook so it can configure the controller for strobe-latched
+ * responses.
+ */
+static void dw_mci_hs400_enhanced_strobe(struct mmc_host *mmc,
+					 struct mmc_ios *ios)
+{
+	struct dw_mci_slot *slot = mmc_priv(mmc);
+	const struct dw_mci_drv_data *drv_data = slot->host->drv_data;
+
+	if (drv_data && drv_data->set_ios)
+		drv_data->set_ios(slot->host, ios);
+}
+
 static const struct mmc_host_ops dw_mci_ops = {
 	.request		= dw_mci_request,
 	.pre_req		= dw_mci_pre_req,
@@ -1823,6 +1839,7 @@ static const struct mmc_host_ops dw_mci_ops = {
 	.card_busy		= dw_mci_card_busy,
 	.start_signal_voltage_switch = dw_mci_switch_voltage,
 	.prepare_hs400_tuning	= dw_mci_prepare_hs400_tuning,
+	.hs400_enhanced_strobe	= dw_mci_hs400_enhanced_strobe,
 };
 
 #ifdef CONFIG_FAULT_INJECTION

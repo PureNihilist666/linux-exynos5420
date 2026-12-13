@@ -32,11 +32,13 @@
 
 /* RCLK_EN register defines */
 #define DATA_STROBE_EN			BIT(0)
+#define RESP_RCLK_MODE			BIT(5)	/* responses latched by the data strobe (HS400ES) */
 #define AXI_NON_BLOCKING_WR	BIT(7)
 
 /* DLINE_CTRL register defines */
 #define DQS_CTRL_RD_DELAY(x, y)		(((x) & ~0x3FF) | ((y) & 0x3FF))
 #define DQS_CTRL_GET_RD_DELAY(x)	((x) & 0x3FF)
+#define DQS_CTRL_FIFO_CLK_DELAY(x)	(((x) & 0x3) << 16)
 
 /* Protector Register */
 #define SDMMC_EMMCP_BASE	0x1000
