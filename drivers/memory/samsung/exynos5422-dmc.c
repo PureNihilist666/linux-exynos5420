@@ -1569,9 +1569,23 @@ static const struct of_device_id exynos5_dmc_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, exynos5_dmc_of_match);
 
+/*
+ * Leave the memory clock at the suspend OPP (the bootloader's rate) on reboot:
+ * the bootloader does not reinitialise everything after a warm reset and the
+ * Galaxy Tab S fails eMMC HS400 when the buses are left at a low level.
+ */
+static void exynos5_dmc_shutdown(struct platform_device *pdev)
+{
+	struct exynos5_dmc *dmc = platform_get_drvdata(pdev);
+
+	if (dmc && !IS_ERR_OR_NULL(dmc->df))
+		devfreq_suspend_device(dmc->df);
+}
+
 static struct platform_driver exynos5_dmc_platdrv = {
 	.probe	= exynos5_dmc_probe,
 	.remove = exynos5_dmc_remove,
+	.shutdown = exynos5_dmc_shutdown,
 	.driver = {
 		.name	= "exynos5-dmc",
 		.of_match_table = exynos5_dmc_of_match,
