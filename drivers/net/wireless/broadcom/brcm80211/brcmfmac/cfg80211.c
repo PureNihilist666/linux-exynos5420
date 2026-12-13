@@ -4288,7 +4288,19 @@ static s32 brcmf_cfg80211_suspend(struct wiphy *wiphy,
 	if (test_bit(BRCMF_SCAN_STATUS_BUSY, &cfg->scan_status))
 		brcmf_abort_scanning(cfg);
 
-	if (wowl == NULL) {
+	if (wowl && !wowl->nd_config &&
+	    !test_bit(BRCMF_VIF_STATUS_CONNECTED, &ifp->vif->sme_state)) {
+		/*
+		 * Not associated and no net-detect: none of the remaining
+		 * wake triggers (magic packet, disconnect, patterns, GTK
+		 * failure) can fire, but an armed unassociated WoWL still
+		 * wakes the host periodically (every ~4.6 min seen on
+		 * BCM4354). Sleep with the radio in MPC and no wake instead.
+		 */
+		brcmf_dbg(INFO, "not associated, WoWLAN not armed\n");
+		brcmf_bus_wowl_config(cfg->pub->bus_if, false);
+		brcmf_set_mpc(ifp, 1);
+	} else if (wowl == NULL) {
 		brcmf_bus_wowl_config(cfg->pub->bus_if, false);
 		list_for_each_entry(vif, &cfg->vif_list, list) {
 			if (!test_bit(BRCMF_VIF_STATUS_READY, &vif->sme_state))
