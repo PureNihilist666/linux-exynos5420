@@ -557,6 +557,17 @@
 		clock-latency-ns = <140000>;
 		turbo-mode;
 	};
+
+	/*
+	 * 2.0 GHz boost (vendor PMS/dividers, ASV row). 2.1 GHz fails at its ASV
+	 * voltage and 2.2-2.4 GHz at the 1362.5 mV cap on the test chip: not listed.
+	 */
+	opp-2000000000 {
+		opp-hz = /bits/ 64 <2000000000>;
+		opp-microvolt = <1350000 1350000 1500000>;
+		clock-latency-ns = <140000>;
+		turbo-mode;
+	};
 };
 
 /* eDP video PHY: both Tab S models drive their panels over MIPI DSI */
