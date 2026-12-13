@@ -142,7 +142,7 @@
 #define DIV_KFC0		0x28500
 
 /* NOTE: Must be equal to the last clock ID increased by one */
-#define CLKS_NR			(CLK_DOUT_PCLK_DREX1 + 1)
+#define CLKS_NR			(CLK_MOUT_ACLK400_WCORE + 1)
 
 /* Exynos5x SoC type */
 enum exynos5x_soc {
@@ -557,7 +557,7 @@ static const struct samsung_mux_clock exynos5420_mux_clks[] __initconst = {
 
 	MUX(0, "mout_aclk400_isp", mout_group1_p, SRC_TOP0, 0, 2),
 	MUX(0, "mout_aclk400_mscl", mout_group1_p, SRC_TOP0, 4, 2),
-	MUX(0, "mout_aclk400_wcore", mout_group1_p, SRC_TOP0, 16, 2),
+	MUX(CLK_MOUT_ACLK400_WCORE, "mout_aclk400_wcore", mout_group1_p, SRC_TOP0, 16, 2),
 	MUX(0, "mout_aclk100_noc", mout_group1_p, SRC_TOP0, 20, 2),
 
 	MUX(0, "mout_aclk333_432_gscl", mout_group4_p, SRC_TOP1, 0, 2),
@@ -685,14 +685,19 @@ static const struct samsung_mux_clock exynos5x_mux_clks[] __initconst = {
 
 	MUX(0, "mout_sw_aclk400_isp", mout_sw_aclk400_isp_p,
 			SRC_TOP10, 0, 1),
-	MUX(0, "mout_sw_aclk400_mscl", mout_sw_aclk400_mscl_p,
-			SRC_TOP10, 4, 1),
+	/*
+	 * The 400 MHz bus level comes from SPLL through the "sw" mux, lower
+	 * levels from the divider (as the vendor INT devfreq does): let a rate
+	 * request pick the parent (nMUX: Samsung muxes are NO_REPARENT otherwise).
+	 */
+	nMUX_F(CLK_MOUT_SW_ACLK400_MSCL, "mout_sw_aclk400_mscl", mout_sw_aclk400_mscl_p,
+			SRC_TOP10, 4, 1, CLK_SET_RATE_PARENT, 0),
 	MUX(CLK_MOUT_SW_ACLK200, "mout_sw_aclk200", mout_sw_aclk200_p,
 			SRC_TOP10, 8, 1),
 	MUX(0, "mout_sw_aclk200_fsys2", mout_sw_aclk200_fsys2_p,
 			SRC_TOP10, 12, 1),
-	MUX(0, "mout_sw_aclk400_wcore", mout_sw_aclk400_wcore_p,
-			SRC_TOP10, 16, 1),
+	nMUX_F(CLK_MOUT_SW_ACLK400_WCORE, "mout_sw_aclk400_wcore", mout_sw_aclk400_wcore_p,
+			SRC_TOP10, 16, 1, CLK_SET_RATE_PARENT, 0),
 	MUX(0, "mout_sw_aclk100_noc", mout_sw_aclk100_noc_p,
 			SRC_TOP10, 20, 1),
 	MUX(0, "mout_sw_pclk200_fsys", mout_sw_pclk200_fsys_p,
@@ -712,8 +717,8 @@ static const struct samsung_mux_clock exynos5x_mux_clks[] __initconst = {
 	MUX(CLK_MOUT_SW_ACLK333, "mout_sw_aclk333", mout_sw_aclk333_p,
 			SRC_TOP11, 28, 1),
 
-	MUX(CLK_MOUT_SW_ACLK400, "mout_sw_aclk400_disp1",
-			mout_sw_aclk400_disp1_p, SRC_TOP12, 4, 1),
+	nMUX_F(CLK_MOUT_SW_ACLK400, "mout_sw_aclk400_disp1",
+			mout_sw_aclk400_disp1_p, SRC_TOP12, 4, 1, CLK_SET_RATE_PARENT, 0),
 	MUX(0, "mout_sw_aclk333_g2d", mout_sw_aclk333_g2d_p,
 			SRC_TOP12, 8, 1),
 	MUX(0, "mout_sw_aclk266_g2d", mout_sw_aclk266_g2d_p,
@@ -1423,6 +1428,17 @@ static const struct samsung_pll_rate_table exynos5420_pll2550x_24mhz_tbl[] __ini
 	PLL_35XX_RATE(24 * MHZ, 200000000,  200, 3, 3),
 };
 
+/* DRAM clock: vendor PMS values (clock-exynos5420.c exynos5_bpll_div) */
+static const struct samsung_pll_rate_table exynos5420_bpll_rate_table[] __initconst = {
+	PLL_35XX_RATE(24 * MHZ, 800000000, 200, 3, 1),
+	PLL_35XX_RATE(24 * MHZ, 732000000, 122, 2, 1),
+	PLL_35XX_RATE(24 * MHZ, 666000000, 111, 2, 1),
+	PLL_35XX_RATE(24 * MHZ, 532000000, 266, 3, 2),
+	PLL_35XX_RATE(24 * MHZ, 400000000, 200, 3, 2),
+	PLL_35XX_RATE(24 * MHZ, 266000000, 266, 3, 3),
+	PLL_35XX_RATE(24 * MHZ, 200000000, 200, 3, 3),
+};
+
 static const struct samsung_pll_rate_table exynos5422_bpll_rate_table[] = {
 	PLL_35XX_RATE(24 * MHZ, 825000000, 275, 4, 1),
 	PLL_35XX_RATE(24 * MHZ, 728000000, 182, 3, 1),
@@ -1712,7 +1728,7 @@ static void __init exynos5x_clk_init(struct device_node *np,
 	}
 
 	if (soc == EXYNOS5420)
-		exynos5x_plls[bpll].rate_table = exynos5420_pll2550x_24mhz_tbl;
+		exynos5x_plls[bpll].rate_table = exynos5420_bpll_rate_table;
 	else
 		exynos5x_plls[bpll].rate_table = exynos5422_bpll_rate_table;
 
