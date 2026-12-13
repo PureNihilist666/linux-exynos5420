@@ -601,6 +601,8 @@
 &gpu {
 	status = "okay";
 	mali-supply = <&buck4_reg>;
+	/* GPU SRAM rail: not used by panfrost on T628; set by the ASV driver */
+	sram-supply = <&ldo27_reg>;
 	dynamic-power-coefficient = <3300>;
 };
 
