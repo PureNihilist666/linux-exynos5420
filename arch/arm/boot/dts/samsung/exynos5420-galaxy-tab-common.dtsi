@@ -1122,6 +1122,8 @@
 	mmc-ddr-1_8v;
 	mmc-hs200-1_8v;
 	mmc-hs400-1_8v;
+	/* the vendor kernel runs this eMMC in HS400 Enhanced Strobe, no tuning */
+	mmc-hs400-enhanced-strobe;
 	non-removable;
 	pinctrl-0 = <&sd0_clk &sd0_cmd &sd0_bus1 &sd0_bus4 &sd0_bus8 &sd0_rclk>;
 	pinctrl-names = "default";
