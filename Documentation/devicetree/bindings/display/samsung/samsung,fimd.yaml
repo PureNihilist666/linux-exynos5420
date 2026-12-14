@@ -120,6 +120,13 @@ properties:
     description:
       Video clock signal is inverted.
 
+  samsung,te-self-refresh:
+    type: boolean
+    description:
+      The video-mode panel keeps showing its last frame by itself and signals
+      TE. FIMD then only scans out a frame when the contents changed, paced
+      by TE, and stops in between (panel self refresh).
+
   samsung,sysreg:
     $ref: /schemas/types.yaml#/definitions/phandle
     description:

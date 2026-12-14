@@ -22,6 +22,7 @@ properties:
           - samsung,exynos3250-mipi-dsi
           - samsung,exynos4210-mipi-dsi
           - samsung,exynos5410-mipi-dsi
+          - samsung,exynos5420-mipi-dsi
           - samsung,exynos5422-mipi-dsi
           - samsung,exynos5433-mipi-dsi
           - samsung,exynos7870-mipi-dsi

@@ -4,7 +4,7 @@
 $id: http://devicetree.org/schemas/display/samsung/samsung,exynos5433-mic.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Samsung Exynos5433 SoC Mobile Image Compressor (MIC)
+title: Samsung Exynos5420/5433 SoC Mobile Image Compressor (MIC)
 
 maintainers:
   - Inki Dae <inki.dae@samsung.com>
@@ -21,7 +21,9 @@ description: |
 
 properties:
   compatible:
-    const: samsung,exynos5433-mic
+    enum:
+      - samsung,exynos5420-mic
+      - samsung,exynos5433-mic
 
   clocks:
     maxItems: 2
@@ -49,11 +51,30 @@ properties:
 
 required:
   - compatible
-  - clocks
-  - clock-names
-  - ports
   - reg
-  - samsung,disp-syscon
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: samsung,exynos5433-mic
+    then:
+      required:
+        - clocks
+        - clock-names
+        - ports
+        - samsung,disp-syscon
+    else:
+      description:
+        On Exynos5420 the MIC sits in the DISP1 block between FIMD and DSIM.
+        Its clock is the DISP1 block clock and the FIMD driver selects the MIC
+        path in the DISP1 system register.
+      properties:
+        clocks: false
+        clock-names: false
+        ports: false
+        samsung,disp-syscon: false
 
 additionalProperties: false
 
