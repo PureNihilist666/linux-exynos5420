@@ -25,12 +25,24 @@ properties:
   spi-max-frequency:
     maximum: 10000000
 
+  mount-matrix:
+    description: an optional 3x3 mounting rotation matrix.
+
   interrupts:
     minItems: 1
     maxItems: 2
     description:
       Should be configured with type IRQ_TYPE_EDGE_RISING.
       If two interrupts are provided, expected order is INT1 and INT2.
+
+  interrupt-names:
+    minItems: 1
+    items:
+      - enum: [INT1, INT2]
+      - const: INT2
+    description:
+      Name the interrupt "INT2" when only the INT2 pin is connected; the
+      driver then routes its interrupts to INT2.
 
 required:
   - compatible
