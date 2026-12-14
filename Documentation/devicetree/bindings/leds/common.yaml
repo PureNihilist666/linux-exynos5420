@@ -106,6 +106,8 @@ properties:
           - bluetooth-power
             # LED indicates camera flash state
           - flash
+            # LED turns on with input device activity and off after a timeout
+          - input-events
             # LED indicated keyboard capslock
           - kbd-capslock
             # LED indicates MTD memory activity
