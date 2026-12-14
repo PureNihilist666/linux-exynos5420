@@ -262,7 +262,7 @@
 	 * NOC is the exception: its lowest level is 75 MHz (vendor 67 from MPLL).
 	 * MFC stays at 333 MHz (the vendor MFC driver sets it, not INT devfreq).
 	 */
-	bus_disp1_opp_table: opp-table-bus-disp1 {
+	bus_disp1_opp_table: opp-table-disp1 {
 		compatible = "operating-points-v2";
 
 		opp-200000000 {
@@ -279,7 +279,7 @@
 		};
 	};
 
-	bus_disp1_fimd_opp_table: opp-table-bus-disp1-fimd {
+	bus_disp1_fimd_opp_table: opp-table-disp1fimd {
 		compatible = "operating-points-v2";
 
 		opp-200000000 {
@@ -292,7 +292,7 @@
 		};
 	};
 
-	bus_fsys_opp_table: opp-table-bus-fsys {
+	bus_fsys_opp_table: opp-table-fsys {
 		compatible = "operating-points-v2";
 
 		opp-100000000 {
@@ -309,7 +309,7 @@
 		};
 	};
 
-	bus_fsys2_opp_table: opp-table-bus-fsys2 {
+	bus_fsys2_opp_table: opp-table-fsys2 {
 		compatible = "operating-points-v2";
 
 		opp-100000000 {
@@ -326,7 +326,7 @@
 		};
 	};
 
-	bus_fsys_apb_opp_table: opp-table-bus-fsys-apb {
+	bus_fsys_apb_opp_table: opp-table-fsysapb {
 		compatible = "operating-points-v2";
 
 		opp-100000000 {
@@ -347,7 +347,7 @@
 		};
 	};
 
-	bus_g2d_opp_table: opp-table-bus-g2d {
+	bus_g2d_opp_table: opp-table-g2d {
 		compatible = "operating-points-v2";
 
 		opp-83250000 {
@@ -368,7 +368,7 @@
 		};
 	};
 
-	bus_g2d_acp_opp_table: opp-table-bus-g2d-acp {
+	bus_g2d_acp_opp_table: opp-table-g2dacp {
 		compatible = "operating-points-v2";
 
 		opp-66500000 {
@@ -385,7 +385,7 @@
 		};
 	};
 
-	bus_gen_opp_table: opp-table-bus-gen {
+	bus_gen_opp_table: opp-table-gen {
 		compatible = "operating-points-v2";
 
 		opp-88666667 {
@@ -406,7 +406,7 @@
 		};
 	};
 
-	bus_gscl_scaler_opp_table: opp-table-bus-gscl-scaler {
+	bus_gscl_scaler_opp_table: opp-table-gsclscaler {
 		compatible = "operating-points-v2";
 
 		opp-75000000 {
@@ -423,7 +423,7 @@
 		};
 	};
 
-	bus_jpeg_opp_table: opp-table-bus-jpeg {
+	bus_jpeg_opp_table: opp-table-jpeg {
 		compatible = "operating-points-v2";
 
 		opp-75000000 {
@@ -440,7 +440,7 @@
 		};
 	};
 
-	bus_jpeg_apb_opp_table: opp-table-bus-jpeg-apb {
+	bus_jpeg_apb_opp_table: opp-table-jpegapb {
 		compatible = "operating-points-v2";
 
 		opp-83250000 {
@@ -461,7 +461,7 @@
 		};
 	};
 
-	bus_mfc_opp_table: opp-table-bus-mfc {
+	bus_mfc_opp_table: opp-table-mfc {
 		compatible = "operating-points-v2";
 
 		opp-333000000 {
@@ -470,7 +470,7 @@
 		};
 	};
 
-	bus_mscl_opp_table: opp-table-bus-mscl {
+	bus_mscl_opp_table: opp-table-mscl {
 		compatible = "operating-points-v2";
 
 		opp-83250000 {
@@ -491,7 +491,7 @@
 		};
 	};
 
-	bus_noc_opp_table: opp-table-bus-noc {
+	bus_noc_opp_table: opp-table-noc {
 		compatible = "operating-points-v2";
 
 		opp-75000000 {
@@ -508,7 +508,7 @@
 		};
 	};
 
-	bus_peri_opp_table: opp-table-bus-peri {
+	bus_peri_opp_table: opp-table-peri {
 		compatible = "operating-points-v2";
 
 		opp-66600000 {
@@ -517,7 +517,7 @@
 		};
 	};
 
-	bus_wcore_opp_table: opp-table-bus-wcore {
+	bus_wcore_opp_table: opp-table-wcore {
 		compatible = "operating-points-v2";
 
 		opp-133200000 {
