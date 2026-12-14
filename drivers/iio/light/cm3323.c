@@ -12,6 +12,8 @@
 #include <linux/init.h>
 #include <linux/i2c.h>
 #include <linux/mutex.h>
+#include <linux/delay.h>
+#include <linux/pm_runtime.h>
 
 #include <linux/iio/iio.h>
 #include <linux/iio/sysfs.h>
@@ -28,6 +30,8 @@
 #define CM3323_CONF_AF_BIT	BIT(1) /* auto/manual force mode */
 #define CM3323_CONF_IT_MASK	GENMASK(6, 4)
 #define CM3323_CONF_IT_SHIFT	4
+
+#define CM3323_AUTOSUSPEND_MS	2000
 
 #define CM3323_INT_TIME_AVAILABLE "0.04 0.08 0.16 0.32 0.64 1.28"
 
@@ -160,14 +164,16 @@ static int cm3323_read_raw(struct iio_dev *indio_dev,
 
 	switch (mask) {
 	case IIO_CHAN_INFO_RAW:
+		ret = pm_runtime_resume_and_get(&data->client->dev);
+		if (ret < 0)
+			return ret;
 		mutex_lock(&data->mutex);
 		ret = i2c_smbus_read_word_data(data->client, chan->address);
-		if (ret < 0) {
-			mutex_unlock(&data->mutex);
-			return ret;
-		}
-		*val = ret;
 		mutex_unlock(&data->mutex);
+		pm_runtime_put_autosuspend(&data->client->dev);
+		if (ret < 0)
+			return ret;
+		*val = ret;
 
 		return IIO_VAL_INT;
 	case IIO_CHAN_INFO_INT_TIME:
@@ -197,9 +203,13 @@ static int cm3323_write_raw(struct iio_dev *indio_dev,
 
 	switch (mask) {
 	case IIO_CHAN_INFO_INT_TIME:
+		ret = pm_runtime_resume_and_get(&data->client->dev);
+		if (ret < 0)
+			return ret;
 		mutex_lock(&data->mutex);
 		ret = cm3323_set_it_bits(data, val, val2);
 		mutex_unlock(&data->mutex);
+		pm_runtime_put_autosuspend(&data->client->dev);
 
 		return ret;
 	default:
@@ -245,8 +255,54 @@ static int cm3323_probe(struct i2c_client *client)
 	if (ret < 0)
 		return ret;
 
+	/*
+	 * The sensor is on after cm3323_init(); let runtime PM shut it down
+	 * once nobody has read it for CM3323_AUTOSUSPEND_MS.
+	 */
+	pm_runtime_set_autosuspend_delay(&client->dev, CM3323_AUTOSUSPEND_MS);
+	pm_runtime_use_autosuspend(&client->dev);
+	pm_runtime_set_active(&client->dev);
+	ret = devm_pm_runtime_enable(&client->dev);
+	if (ret)
+		return ret;
+	pm_runtime_mark_last_busy(&client->dev);
+
 	return devm_iio_device_register(&client->dev, indio_dev);
 }
+
+static int cm3323_runtime_suspend(struct device *dev)
+{
+	struct cm3323_data *data = iio_priv(i2c_get_clientdata(to_i2c_client(dev)));
+	int ret;
+
+	ret = i2c_smbus_write_word_data(data->client, CM3323_CMD_CONF,
+					data->reg_conf | CM3323_CONF_SD_BIT);
+	return ret < 0 ? ret : 0;
+}
+
+static int cm3323_runtime_resume(struct device *dev)
+{
+	struct cm3323_data *data = iio_priv(i2c_get_clientdata(to_i2c_client(dev)));
+	int ret, it;
+
+	ret = i2c_smbus_write_word_data(data->client, CM3323_CMD_CONF,
+					data->reg_conf);
+	if (ret < 0)
+		return ret;
+
+	/* the first result is valid one integration time after power-on */
+	it = cm3323_get_it_bits(data);
+	if (it >= 0)
+		msleep(cm3323_int_time[it].val * 1000 +
+		       cm3323_int_time[it].val2 / 1000);
+
+	return 0;
+}
+
+static const struct dev_pm_ops cm3323_pm_ops = {
+	RUNTIME_PM_OPS(cm3323_runtime_suspend, cm3323_runtime_resume, NULL)
+	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+};
 
 static const struct i2c_device_id cm3323_id[] = {
 	{ "cm3323" },
@@ -264,6 +320,7 @@ static struct i2c_driver cm3323_driver = {
 	.driver = {
 		.name = CM3323_DRV_NAME,
 		.of_match_table = cm3323_of_match,
+		.pm = pm_ptr(&cm3323_pm_ops),
 	},
 	.probe		= cm3323_probe,
 	.id_table	= cm3323_id,
