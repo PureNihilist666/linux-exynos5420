@@ -124,6 +124,32 @@ patternProperties:
         description:
           Minimum value for X.
 
+      syna,kernel-tracking:
+        type: boolean
+        description:
+          Assign the reported objects to slots in the kernel (input-mt
+          tracking) instead of using the firmware's object indices, for
+          firmware that swaps objects between indices.
+
+      syna,tracking-dmax:
+        $ref: /schemas/types.yaml#/definitions/uint32
+        description:
+          Maximum distance, in touchscreen units, a contact may move between
+          two reports and still be tracked as the same contact. Only used with
+          syna,kernel-tracking.
+
+      syna,palm-min-size:
+        $ref: /schemas/types.yaml#/definitions/uint32
+        description:
+          Report an object as a palm (MT_TOOL_PALM) when its width or height,
+          in the sensor's width units, is at least this value. 0 disables it.
+
+      syna,palm-radius:
+        $ref: /schemas/types.yaml#/definitions/uint32
+        description:
+          Also report contacts within this distance, in touchscreen units, of
+          a palm as palms. 0 disables it.
+
       syna,clip-y-low:
         $ref: /schemas/types.yaml#/definitions/uint32
         description:

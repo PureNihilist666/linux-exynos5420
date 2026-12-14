@@ -42,6 +42,10 @@ properties:
       Optional regulator that provides digital I/O voltage,
       e.g. for pulling up the interrupt line or the I2C pins.
 
+  linux,default-trigger:
+    $ref: /schemas/leds/common.yaml#/properties/linux,default-trigger
+    description: Default trigger of the key backlight LED.
+
   linux,keycodes:
     minItems: 1
     maxItems: 4
