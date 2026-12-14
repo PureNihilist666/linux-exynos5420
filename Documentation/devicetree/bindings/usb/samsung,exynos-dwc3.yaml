@@ -47,6 +47,13 @@ properties:
   vdd33-supply:
     description: 3.0V/3.3V power supply
 
+  samsung,keep-clocks-in-suspend:
+    type: boolean
+    description:
+      Leave the controller clocks enabled in system suspend. On Exynos5420
+      gating the clocks of the first DRD controller during system suspend
+      stalls the SoC.
+
 patternProperties:
   "^usb@[0-9a-f]+$":
     $ref: snps,dwc3.yaml#
