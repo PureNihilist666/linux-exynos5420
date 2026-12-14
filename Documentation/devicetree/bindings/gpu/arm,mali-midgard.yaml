@@ -84,6 +84,11 @@ properties:
       - const: bus
 
   mali-supply: true
+
+  sram-supply:
+    description:
+      Supply of the GPU's internal SRAM, when it is separate from the
+      supply of the GPU logic.
   opp-table:
     type: object
 
