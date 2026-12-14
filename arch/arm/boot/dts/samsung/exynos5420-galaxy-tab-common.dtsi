@@ -262,12 +262,16 @@
 	 * NOC is the exception: its lowest level is 75 MHz (vendor 67 from MPLL).
 	 * MFC stays at 333 MHz (the vendor MFC driver sets it, not INT devfreq).
 	 */
+	/*
+	 * The display buses have no 200 MHz level: the DSIM/MIC/FIMD pipeline
+	 * fails to start (frames never leave FIMD, every commit times out) when
+	 * it powers up with ACLK400_DISP1/ACLK300_DISP1 at 200 MHz, e.g. after the
+	 * screen was blanked long enough for the buses to follow WCORE down. It
+	 * runs fine at 200 MHz once started. The vendor FIMD driver raises an
+	 * INT/MIF QoS floor before unblanking for the same reason.
+	 */
 	bus_disp1_opp_table: opp-table-disp1 {
 		compatible = "operating-points-v2";
-
-		opp-200000000 {
-			opp-hz = /bits/ 64 <200000000>;
-		};
 
 		opp-300000000 {
 			opp-hz = /bits/ 64 <300000000>;
@@ -281,10 +285,6 @@
 
 	bus_disp1_fimd_opp_table: opp-table-disp1fimd {
 		compatible = "operating-points-v2";
-
-		opp-200000000 {
-			opp-hz = /bits/ 64 <200000000>;
-		};
 
 		opp-300000000 {
 			opp-hz = /bits/ 64 <300000000>;

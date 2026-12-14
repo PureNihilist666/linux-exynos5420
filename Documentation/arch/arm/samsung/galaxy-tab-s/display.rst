@@ -70,6 +70,19 @@ the panel refreshes itself from its RAM. Mainline does the same
 - Never combine ``drm.debug`` with a console on the panel: every debug line
   is a damage update, which logs another line.
 
+Display bus clocks at power-up
+==============================
+
+The display buses (``bus-disp1`` = ACLK400_DISP1, ``bus-disp1-fimd`` =
+ACLK300_DISP1) follow WCORE through the passive devfreq governor. With the
+screen blanked for more than a few seconds they drop to the lowest level, and
+a pipeline that powers up with them at 200 MHz never starts: no frame leaves
+FIMD (DSIM sees no FRAME_DONE), and every commit times out until a reboot.
+Once running, 200 MHz is fine; only the power-up fails. System resume never
+hit it because the suspend OPP of both buses is the top level. The vendor
+FIMD driver raises an INT/MIF QoS floor before unblanking; here the two OPP
+tables simply have no 200 MHz level (floor 300 MHz).
+
 GPU clock artefacts
 ===================
 
