@@ -10,6 +10,7 @@
 #include <linux/slab.h>
 #include <linux/pm.h>
 #include <linux/pm_runtime.h>
+#include <linux/property.h>
 #include <linux/iio/iio.h>
 #include <linux/iio/sysfs.h>
 #include <linux/iio/buffer.h>
@@ -50,6 +51,10 @@
 
 #define BMG160_REG_INT_MAP_1		0x18
 #define BMG160_INT_MAP_1_BIT_NEW_DATA	BIT(0)
+#define BMG160_INT_MAP_1_BIT_INT2_NEW_DATA	BIT(7)
+
+#define BMG160_REG_INT_MAP_2		0x19
+#define BMG160_INT_MAP_2_BIT_INT2_ANY	BIT(1)
 
 #define BMG160_REG_INT_RST_LATCH	0x21
 #define BMG160_INT_MODE_LATCH_RESET	0x80
@@ -61,6 +66,7 @@
 
 #define BMG160_REG_INT_EN_1		0x16
 #define BMG160_INT1_BIT_OD		BIT(1)
+#define BMG160_INT2_BIT_OD		BIT(3)
 
 #define BMG160_REG_XOUT_L		0x02
 #define BMG160_AXIS_TO_REG(axis)	(BMG160_REG_XOUT_L + (axis * 2))
@@ -104,6 +110,7 @@ struct bmg160_data {
 	int slope_thres;
 	bool dready_trigger_on;
 	bool motion_trigger_on;
+	bool int2;	/* only INT2 is wired: route interrupts there */
 	int irq;
 };
 
@@ -293,9 +300,10 @@ static int bmg160_chip_init(struct bmg160_data *data)
 	}
 	data->slope_thres = val;
 
-	/* Set default interrupt mode */
+	/* Set default interrupt mode: push-pull on the pin in use */
 	ret = regmap_clear_bits(data->regmap, BMG160_REG_INT_EN_1,
-				BMG160_INT1_BIT_OD);
+				data->int2 ? BMG160_INT2_BIT_OD :
+					     BMG160_INT1_BIT_OD);
 	if (ret < 0) {
 		dev_err(dev, "Error updating bits in reg_int_en_1\n");
 		return ret;
@@ -343,10 +351,15 @@ static int bmg160_setup_any_motion_interrupt(struct bmg160_data *data,
 	struct device *dev = regmap_get_device(data->regmap);
 	int ret;
 
-	/* Enable/Disable INT_MAP0 mapping */
-	ret = regmap_update_bits(data->regmap, BMG160_REG_INT_MAP_0,
-				 BMG160_INT_MAP_0_BIT_ANY,
-				 (status ? BMG160_INT_MAP_0_BIT_ANY : 0));
+	/* Enable/Disable INT_MAP0 (INT1) or INT_MAP2 (INT2) mapping */
+	if (data->int2)
+		ret = regmap_update_bits(data->regmap, BMG160_REG_INT_MAP_2,
+					 BMG160_INT_MAP_2_BIT_INT2_ANY,
+					 status ? BMG160_INT_MAP_2_BIT_INT2_ANY : 0);
+	else
+		ret = regmap_update_bits(data->regmap, BMG160_REG_INT_MAP_0,
+					 BMG160_INT_MAP_0_BIT_ANY,
+					 status ? BMG160_INT_MAP_0_BIT_ANY : 0);
 	if (ret < 0) {
 		dev_err(dev, "Error updating bits reg_int_map0\n");
 		return ret;
@@ -405,12 +418,14 @@ static int bmg160_setup_new_data_interrupt(struct bmg160_data *data,
 					   bool status)
 {
 	struct device *dev = regmap_get_device(data->regmap);
+	unsigned int mask;
 	int ret;
 
-	/* Enable/Disable INT_MAP1 mapping */
-	ret = regmap_update_bits(data->regmap, BMG160_REG_INT_MAP_1,
-				 BMG160_INT_MAP_1_BIT_NEW_DATA,
-				 (status ? BMG160_INT_MAP_1_BIT_NEW_DATA : 0));
+	/* Enable/Disable INT_MAP1 mapping (INT1 or INT2 bit) */
+	mask = data->int2 ? BMG160_INT_MAP_1_BIT_INT2_NEW_DATA :
+			    BMG160_INT_MAP_1_BIT_NEW_DATA;
+	ret = regmap_update_bits(data->regmap, BMG160_REG_INT_MAP_1, mask,
+				 status ? mask : 0);
 	if (ret < 0) {
 		dev_err(dev, "Error updating bits in reg_int_map1\n");
 		return ret;
@@ -1077,6 +1092,12 @@ int bmg160_core_probe(struct device *dev, struct regmap *regmap, int irq,
 	data = iio_priv(indio_dev);
 	dev_set_drvdata(dev, indio_dev);
 	data->irq = irq;
+	/*
+	 * The interrupts go to INT1 unless the only interrupt given is named
+	 * "INT2", for boards that wire just the INT2 pin.
+	 */
+	data->int2 = irq > 0 &&
+		     irq == fwnode_irq_get_byname(dev_fwnode(dev), "INT2");
 	data->regmap = regmap;
 
 	ret = devm_regulator_bulk_get_enable(dev, ARRAY_SIZE(regulators),
