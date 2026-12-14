@@ -71,7 +71,8 @@ Charger, fuel gauge           works: MAX77888 charger + MUIC, MAX17050
 USB                           works: peripheral (gadget) mode; host/OTG not set up
 Suspend to RAM                works (needs the A7-cluster hand-off, see :doc:`suspend`)
 A7 (LITTLE) cluster           only used inside suspend; CCI is disabled on the board
-Audio, Bluetooth, sensors     not done yet
+Sensors                       works: BMI055 accel + gyro (IRQs, mount matrices), CM3323 light
+Audio, Bluetooth              not done yet
 Camera, GPS, IR, fingerprint  not done (notes in :doc:`hardware`)
 ============================  ===========================================================
 

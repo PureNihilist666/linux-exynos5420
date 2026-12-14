@@ -213,6 +213,18 @@
 };
 
 &pinctrl_0 {
+	accel_irq: accel-irq-pins {
+		samsung,pins = "gpx1-3";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_F>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	gyro_irq: gyro-irq-pins {
+		samsung,pins = "gpx3-4";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_F>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
 	touchkey_irq: touchkey-irq-pins {
 		samsung,pins = "gpx0-0";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_F>;
@@ -270,6 +282,69 @@
 
 &battery {
 	charge-full-design-microamp-hours = <4900000>;
+};
+
+/*
+ * Sensors (vendor board-universal5420-sensor.c, KLIMT: BMI055 + AK09911C +
+ * CM3323) on always-on rails; the bootloader leaves them in suspend and their
+ * drivers keep them there while unused.
+ *
+ * Mount matrices from the vendor axis remap (sensors_core.c axis_table):
+ * BMI055 accel and gyro at BOTTOM_UPPER_RIGHT (P4: x' = -x, y' = y, z' = -z),
+ * AK09911C at BOTTOM_LOWER_LEFT (P5: x' = -y, y' = -x, z' = -z).
+ *
+ * The vendor drivers poll and never use the interrupt lines. Measured on
+ * klimt-wifi: accel INT1 = ACC_INT1 = GPX1(3); gyro INT2 = GYRO_DRDY = GPX3(4).
+ * The gyro's INT1 never showed up on GYRO_INT = GPX3(1), so the gyro uses
+ * INT2 only. ACC_INT2 = GPX0(6) and GPX3(1) are left unused.
+ *
+ * The magnetometer reset GPG2(0) is shared with the IR FPGA reset, so the
+ * AK09911C stays in reset and is disabled.
+ */
+&i2c_3 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	magnetometer@c {
+		compatible = "asahi-kasei,ak09911";
+		reg = <0x0c>;
+		mount-matrix = "0", "-1", "0",
+			       "-1", "0", "0",
+			       "0", "0", "-1";
+		status = "disabled";
+	};
+
+	light-sensor@10 {
+		compatible = "capella,cm3323";
+		reg = <0x10>;
+	};
+
+	accelerometer@18 {
+		compatible = "bosch,bmi055_accel";
+		reg = <0x18>;
+		interrupt-parent = <&gpx1>;
+		interrupts = <3 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "INT1";
+		pinctrl-names = "default";
+		pinctrl-0 = <&accel_irq>;
+		mount-matrix = "-1", "0", "0",
+			       "0", "1", "0",
+			       "0", "0", "-1";
+	};
+
+	gyroscope@68 {
+		compatible = "bosch,bmi055_gyro";
+		reg = <0x68>;
+		interrupt-parent = <&gpx3>;
+		interrupts = <4 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "INT2";
+		pinctrl-names = "default";
+		pinctrl-0 = <&gyro_irq>;
+		mount-matrix = "-1", "0", "0",
+			       "0", "1", "0",
+			       "0", "0", "-1";
+	};
 };
 
 #include "exynos5420-klimt-sleep-pins.dtsi"

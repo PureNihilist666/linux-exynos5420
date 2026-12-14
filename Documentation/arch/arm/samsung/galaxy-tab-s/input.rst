@@ -49,3 +49,23 @@ Buttons
 ``gpio-keys``: Power GPX2(2), Home GPX0(5) (``KEY_HOME``), Volume up GPX0(2),
 Volume down GPX0(3). Power and Home are wake sources; build
 ``CONFIG_KEYBOARD_GPIO`` in if there are no modules in the initramfs.
+
+Sensors
+=======
+
+All on I2C 3 (GPA1(2)/(3)), on always-on rails; the bootloader leaves them in
+their lowest-power mode, and their drivers keep them there while unused.
+
+- BMI055 accelerometer (0x18, ``bmc150_accel``): data ready on INT1 =
+  GPX1(3). BMI055 gyroscope (0x68, ``bmg160``): only its INT2 reaches the SoC
+  (GPX3(4), named ``GYRO_DRDY`` in the vendor tree); its INT1 never showed up
+  on ``GYRO_INT`` = GPX3(1). The DT names the interrupt ``INT2`` and the driver
+  routes data ready and any-motion there. The vendor drivers poll and never
+  used these lines.
+- Mount matrices from the vendor axis remap (``axis_table`` in
+  ``sensors_core.c``): accel and gyro at position 4 (x' = -x, y' = y,
+  z' = -z), verified with a tilt test in the Android/IIO frame.
+- CM3323 colour/light sensor (0x10): the driver shuts it down when it has not
+  been read for 2 s (runtime PM) instead of leaving it on from probe.
+- AK09911C magnetometer (0x0c): its reset (GPG2(0)) is shared with the IR
+  FPGA, so it stays in reset and the node is disabled.
