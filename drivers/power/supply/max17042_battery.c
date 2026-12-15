@@ -866,6 +866,28 @@ static void max17042_set_soc_threshold(struct max17042_chip *chip, u16 off)
 	regmap_write(map, MAX17042_SALRT_Th, soc_tr);
 }
 
+/*
+ * While suspended, a wakeup on every 1 % SOC step only costs power: keep
+ * the upper SOC alert off and the lower one at a low-battery level, so the
+ * system is woken to shut down rather than once per percent.
+ */
+#define MAX17042_SUSPEND_SOC_LOW	5
+
+static void max17042_set_suspend_soc_threshold(struct max17042_chip *chip)
+{
+	struct regmap *map = chip->regmap;
+	u32 soc, low;
+
+	if (chip->pdata->enable_current_sense)
+		regmap_read(map, MAX17042_RepSOC, &soc);
+	else
+		regmap_read(map, MAX17042_VFSOC, &soc);
+	soc >>= 8;
+	low = soc > MAX17042_SUSPEND_SOC_LOW ? MAX17042_SUSPEND_SOC_LOW :
+	      (soc > 1 ? soc - 1 : 0);
+	regmap_write(map, MAX17042_SALRT_Th, 0xff00 | low);
+}
+
 static irqreturn_t max17042_thread_handler(int id, void *dev)
 {
 	struct max17042_chip *chip = dev;
@@ -1184,6 +1206,7 @@ static int max17042_suspend(struct device *dev)
 	 */
 	if (chip->irq) {
 		disable_irq(chip->irq);
+		max17042_set_suspend_soc_threshold(chip);
 		enable_irq_wake(chip->irq);
 	}
 
