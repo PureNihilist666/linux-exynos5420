@@ -254,12 +254,12 @@ static const struct exynos5420_asv_domain exynos5420_asv_domains[ASV_NR_DOMAINS]
 	[ASV_ARM] = {
 		.name = "arm", .table = arm_asv_table,
 		.rows = ARRAY_SIZE(arm_asv_table), .compat = "arm,cortex-a15",
-		.lock_shift = ID4_ARM_LOCK, .min_uv = 800000, .cpu = true,
+		.lock_shift = ID4_ARM_LOCK, .min_uv = 700000, .cpu = true,
 	},
 	[ASV_KFC] = {
 		.name = "kfc", .table = kfc_asv_table,
 		.rows = ARRAY_SIZE(kfc_asv_table), .compat = "arm,cortex-a7",
-		.lock_shift = ID4_KFC_LOCK, .min_uv = 800000, .cpu = true,
+		.lock_shift = ID4_KFC_LOCK, .min_uv = 700000, .cpu = true,
 	},
 	[ASV_G3D] = {
 		.name = "g3d", .table = g3d_asv_table,
