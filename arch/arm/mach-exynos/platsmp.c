@@ -14,6 +14,7 @@
 #include <linux/smp.h>
 #include <linux/io.h>
 #include <linux/of_address.h>
+#include <linux/irqchip/arm-gic.h>
 #include <linux/soc/samsung/exynos-regs-pmu.h>
 
 #include <asm/cacheflush.h>
@@ -28,6 +29,22 @@ extern void exynos4_secondary_startup(void);
 
 /* XXX exynos_pen_release is cargo culted code - DO NOT COPY XXX */
 volatile int exynos_pen_release = -1;
+
+/*
+ * PMU core index (ARM_CORE_CONFIGURATION/STATUS) of a CPU.  On Exynos5420 the
+ * A7 (KFC) cores follow the four A15 cores; without MCPM/CCI the secondaries
+ * are booted on whichever cluster logical CPU0 runs on (cluster-switch.c).
+ */
+static void __iomem *exynos5420_gicd;	/* GIC distributor, for the wakeup SGI */
+
+static u32 exynos_pmu_core(u32 mpidr)
+{
+	u32 core = MPIDR_AFFINITY_LEVEL(mpidr, 0);
+
+	if (soc_is_exynos5420())
+		core += 4 * MPIDR_AFFINITY_LEVEL(mpidr, 1);
+	return core;
+}
 
 #ifdef CONFIG_HOTPLUG_CPU
 static inline void cpu_leave_lowpower(u32 core_id)
@@ -54,7 +71,7 @@ static inline void platform_do_lowpower(unsigned int cpu, int *spurious)
 	for (;;) {
 
 		/* Turn the CPU off on next WFI instruction. */
-		exynos_cpu_power_down(core_id);
+		exynos_cpu_power_down(exynos_pmu_core(mpidr));
 
 		wfi();
 
@@ -314,12 +331,44 @@ fail:
 	return ret;
 }
 
+/*
+ * A KFC core powered up for a hotplug (not a cluster switch) also needs a
+ * software reset once the PMU is ready (stock exynos_power_up_cpu(): wait for
+ * PMU_SPARE2, then SWRESET bits 8 + n and 20 + n).
+ */
+static void exynos5420_kfc_core_reset(u32 core_id)
+{
+	unsigned int timeout = 100;
+
+	while (timeout && !pmu_raw_readl(S5P_PMU_SPARE2)) {
+		timeout--;
+		udelay(10);
+	}
+	if (!timeout)
+		pr_warn("KFC core %u: PMU_SPARE2 still 0, resetting anyway\n",
+			core_id);
+	udelay(10);
+	/* stock value; EXYNOS_CORE_PO_RESET() is the Exynos3250 layout */
+	pmu_raw_writel(((1 << 20) | (1 << 8)) << core_id, EXYNOS_SWRESET);
+}
+
 static int exynos_boot_secondary(unsigned int cpu, struct task_struct *idle)
 {
 	unsigned long timeout;
 	u32 mpidr = cpu_logical_map(cpu);
 	u32 core_id = MPIDR_AFFINITY_LEVEL(mpidr, 0);
+	u32 pmu_core = exynos_pmu_core(mpidr);
 	int ret = -ENOSYS;
+
+	/*
+	 * Without CCI the clusters are not coherent: never start an A15 core
+	 * while the boot CPU runs on the other (KFC) cluster.
+	 */
+	if (MPIDR_AFFINITY_LEVEL(read_cpuid_mpidr(), 1) !=
+	    MPIDR_AFFINITY_LEVEL(mpidr, 1)) {
+		pr_err("CPU%u: refusing to boot a core of the other cluster\n", cpu);
+		return -EBUSY;
+	}
 
 	/*
 	 * Set synchronisation state between this boot processor
@@ -337,12 +386,12 @@ static int exynos_boot_secondary(unsigned int cpu, struct task_struct *idle)
 	 */
 	exynos_write_pen_release(core_id);
 
-	if (!exynos_cpu_power_state(core_id)) {
-		exynos_cpu_power_up(core_id);
+	if (!exynos_cpu_power_state(pmu_core)) {
+		exynos_cpu_power_up(pmu_core);
 		timeout = 10;
 
 		/* wait max 10 ms until cpu1 is on */
-		while (exynos_cpu_power_state(core_id)
+		while (exynos_cpu_power_state(pmu_core)
 		       != S5P_CORE_LOCAL_PWR_EN) {
 			if (timeout == 0)
 				break;
@@ -358,6 +407,8 @@ static int exynos_boot_secondary(unsigned int cpu, struct task_struct *idle)
 	}
 
 	exynos_core_restart(core_id);
+	if (pmu_core >= 4)
+		exynos5420_kfc_core_reset(core_id);
 
 	/*
 	 * Send the secondary CPU a soft interrupt, thereby causing
@@ -379,10 +430,22 @@ static int exynos_boot_secondary(unsigned int cpu, struct task_struct *idle)
 
 		call_firmware_op(cpu_boot, core_id);
 
-		if (soc_is_exynos3250())
+		if (soc_is_exynos3250()) {
 			dsb_sev();
-		else
+		} else if (exynos5420_gicd) {
+			/*
+			 * After a cluster migration the GIC driver's map for
+			 * this CPU still names the core it last ran on (the
+			 * same core of the other cluster), so its wakeup IPI
+			 * would power up that core instead.  Target the core's
+			 * own CPU interface (A15 n = n, KFC n = 4 + n).
+			 */
+			dsb_sev();
+			writel(BIT(16 + pmu_core) | 0 /* IPI_WAKEUP */,
+			       exynos5420_gicd + GIC_DIST_SOFTINT);
+		} else {
 			arch_send_wakeup_ipi_mask(cpumask_of(cpu));
+		}
 
 		if (exynos_pen_release == -1)
 			break;
@@ -406,6 +469,14 @@ fail:
 static void __init exynos_smp_prepare_cpus(unsigned int max_cpus)
 {
 	exynos_sysram_init();
+
+	if (soc_is_exynos5420()) {
+		struct device_node *np;
+
+		np = of_find_compatible_node(NULL, NULL, "arm,cortex-a15-gic");
+		exynos5420_gicd = of_iomap(np, 0);
+		of_node_put(np);
+	}
 
 	exynos_set_delayed_reset_assertion(true);
 
@@ -448,11 +519,10 @@ static void exynos_cpu_die(unsigned int cpu)
 static int exynos_cpu_kill(unsigned int cpu)
 {
 	u32 mpidr = cpu_logical_map(cpu);
-	u32 core_id = MPIDR_AFFINITY_LEVEL(mpidr, 0);
 	int i;
 
 	for (i = 0; i < 100; i++) {
-		if (!exynos_cpu_power_state(core_id))
+		if (!exynos_cpu_power_state(exynos_pmu_core(mpidr)))
 			return 1;
 		usleep_range(1000, 2000);
 	}
