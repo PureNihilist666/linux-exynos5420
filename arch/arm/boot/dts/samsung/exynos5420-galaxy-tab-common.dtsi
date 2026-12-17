@@ -589,6 +589,35 @@
 	};
 };
 
+/*
+ * The A7 (KFC) cluster runs down to 200 MHz like the vendor kernel (its KFC
+ * table ends at 200 MHz, all at the 900 mV floor row of the ASV table; the
+ * clock driver has dividers down to 200 MHz).  Only used while the system runs
+ * on the A7s (cluster migration on these boards without CCI).
+ */
+&cluster_a7_opp_table {
+	opp-500000000 {
+		opp-hz = /bits/ 64 <500000000>;
+		opp-microvolt = <900000>;
+		clock-latency-ns = <140000>;
+	};
+	opp-400000000 {
+		opp-hz = /bits/ 64 <400000000>;
+		opp-microvolt = <900000>;
+		clock-latency-ns = <140000>;
+	};
+	opp-300000000 {
+		opp-hz = /bits/ 64 <300000000>;
+		opp-microvolt = <900000>;
+		clock-latency-ns = <140000>;
+	};
+	opp-200000000 {
+		opp-hz = /bits/ 64 <200000000>;
+		opp-microvolt = <900000>;
+		clock-latency-ns = <140000>;
+	};
+};
+
 /* eDP video PHY: both Tab S models drive their panels over MIPI DSI */
 &dp_phy {
 	status = "disabled";
@@ -670,7 +699,7 @@
 
 			buck2_reg: BUCK2 {
 				regulator-name = "VDD_ARM_1V0";
-				regulator-min-microvolt = <800000>;
+				regulator-min-microvolt = <700000>;
 				regulator-max-microvolt = <1500000>;
 				regulator-always-on;
 				regulator-boot-on;
@@ -719,7 +748,7 @@
 
 			buck6_reg: BUCK6 {
 				regulator-name = "VDD_KFC_1V0";
-				regulator-min-microvolt = <800000>;
+				regulator-min-microvolt = <700000>;
 				regulator-max-microvolt = <1500000>;
 				regulator-always-on;
 				regulator-boot-on;
