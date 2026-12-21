@@ -17,7 +17,7 @@ slowest chips.
 tables of the A15 and A7 CPUs, the GPU, MIF (DRAM) and INT once their
 drivers bind (``dev_pm_opp_adjust_voltage``, never above the DT value). It
 also programs the SRAM EMA settings in SYSREG that the vendor sets per group.
-Examples for group 4:
+The A7 OPPs go down to 200 MHz (``BUCK6`` and ``BUCK2`` floors 700 mV). Examples for group 4:
 
 ============  ============  ===========
 OPP           DT (generic)  ASV group 4
@@ -54,6 +54,12 @@ soaks, a charged battery. **Not** defaults; every chip differs.
 - A15: ~131-150 mV below the group 4 table at each OPP when tested one OPP at
   a time; all OPPs at their edge together crash, so a guardband of ~25 mV is
   needed. Daily-use proposal: -75 mV (low OPPs) to -125 mV (1.9 GHz).
+- A7 (KFC): the lowest passing voltage (4 threads, self-checking) was
+  1075 mV at 1.3 GHz, 950 mV at 1 GHz, 831 mV at 700 MHz and 737.5 mV at
+  500 MHz; 400 MHz failed silently at 700 mV (wrong results, no crash), and
+  200-300 MHz pass at the 700 mV regulator floor. Daily use at those values
+  plus 25 mV (-112.5 mV at 1.3 GHz to -175 mV at 200-300 MHz from the group 4
+  table) passed 30 min soaks with hundreds of cluster switches.
 - GPU: pinned single-OPP sweeps passed -300 mV, but real use (power domain
   cycling, DVFS at low voltage) fails beyond -100 to -125 mV. GPU tests must
   include idle gaps.

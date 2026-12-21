@@ -22,8 +22,9 @@ the resume address the kernel left in the non-secure SYSRAM page
 cluster.** Samsung's cpufreq driver (``exynos-ikcs-cpufreq.c``) vetoes
 suspend with ``NOTIFY_BAD`` until the CPU has switched to the A7 cluster. A
 stock kernel forced to sleep from the A15 cluster never wakes, exactly like
-mainline did. Mainline can't run on the A7s normally (no CCI, see
-:doc:`cpu`), so it switches cluster at the last moment.
+mainline did. Mainline runs on either cluster (see :doc:`cpu`); at
+``PM_SUSPEND_PREPARE`` the cpufreq driver moves all CPUs to the A15s, devices
+suspend there, and CPU0 alone switches to A7 core 0 at the last moment.
 
 The mainline sleep path
 =======================
