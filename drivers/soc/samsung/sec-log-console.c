@@ -46,6 +46,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/soc/samsung/sec-log.h>
 #include <linux/printk.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
@@ -303,6 +304,28 @@ static int __init sec_log_console_init(void)
 	return 0;
 }
 console_initcall(sec_log_console_init);
+
+/**
+ * sec_log_scratch() - spare reserved bytes in front of the ring header
+ * @len: set to their length
+ *
+ * The no-map envelope starts at the page below the header (base - 8); with
+ * SBOOT's page-aligned base that leaves 4088 bytes nobody uses.  Like the
+ * ring they survive a warm (watchdog) reset, so they can hold crash
+ * breadcrumbs.  Returns their physical address, or 0 if there is no ring or
+ * less than 256 bytes.
+ */
+phys_addr_t sec_log_scratch(size_t *len)
+{
+	phys_addr_t hdr = sec_log_base - SEC_LOG_HEADER_SIZE;
+	phys_addr_t env = round_down(hdr, PAGE_SIZE);
+
+	if (!sec_log_map || hdr - env < 256)
+		return 0;
+	*len = hdr - env;
+	return env;
+}
+EXPORT_SYMBOL_GPL(sec_log_scratch);
 
 /* debugfs is not up yet at console_initcall time */
 static int __init sec_log_debugfs_late_init(void)
