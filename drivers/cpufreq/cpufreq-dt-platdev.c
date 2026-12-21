@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/soc/samsung/exynos5420-cluster.h>
 
 #include "cpufreq-dt.h"
 
@@ -227,6 +228,10 @@ static int __init cpufreq_dt_platdev_init(void)
 	const void *data = NULL;
 
 	if (!np)
+		return -ENODEV;
+
+	/* exynos5420-bl-cpufreq drives both clusters on these boards */
+	if (IS_BUILTIN(CONFIG_ARM_EXYNOS5420_BL_CPUFREQ) && exynos5420_bl_cpufreq_wanted())
 		return -ENODEV;
 
 	match = of_match_node(allowlist, np);

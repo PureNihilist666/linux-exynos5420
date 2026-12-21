@@ -83,6 +83,20 @@ config ARM_BRCMSTB_AVS_CPUFREQ
 
 	  Say Y, if you have a Broadcom SoC with AVS support for DFS or DVFS.
 
+config ARM_EXYNOS5420_BL_CPUFREQ
+	tristate "Exynos5420 A15/A7 cluster-migrating cpufreq (no CCI)"
+	depends on ARCH_EXYNOS && PM_SLEEP && HOTPLUG_CPU
+	depends on PM_OPP && OF && INPUT
+	help
+	  cpufreq for Exynos5420 boards whose firmware runs without the CCI
+	  (Galaxy Tab S): one policy spanning both clusters, with the A7 OPPs
+	  listed below the A15 OPPs, moving all CPUs between the clusters on
+	  sustained load, plus an input boost of the A7 clock.  Built in, it
+	  replaces cpufreq-dt on boards whose CCI node is disabled; as a
+	  module, unbind cpufreq-dt before loading it.
+
+	  If in doubt, say N.
+
 config ARM_HIGHBANK_CPUFREQ
 	tristate "Calxeda Highbank-based"
 	depends on ARCH_HIGHBANK || COMPILE_TEST
