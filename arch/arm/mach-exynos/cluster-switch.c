@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Exynos5420 single-CPU cluster switch (A15 <-> A7/KFC), no CCI.
+ * Exynos5420 cluster switch (A15 <-> A7/KFC), no CCI.
  *
- * Moves the only online CPU (logical cpu0) from core 0 of one cluster to
+ * exynos5420_switch_cluster() moves the only online CPU (logical cpu0) from
+ * core 0 of one cluster to
  * core 0 of the other, following the stock 3.4 no-CCI protocol
  * (bL_control.c / bL_switcher.c): the inbound core is powered and released
  * through the secure firmware's NS SYSRAM dispatcher, the outbound core
@@ -10,11 +11,35 @@
  * by SMC_CMD_SHUTDOWN(CLUSTER, SWITCH), which also flushes the outbound L2.
  *
  * Used by suspend.c to sleep from KFC core 0 (the only way this SoC wakes on
- * Samsung firmware with CCI disabled), and by a debugfs round-trip test
- * (/sys/kernel/debug/exynos/cluster_switch: read = state, write = A15 -> KFC
- * -> A15).
+ * Samsung firmware with CCI disabled), by exynos5420_cluster_migrate() and by
+ * debugfs (/sys/kernel/debug/exynos/cluster_switch: read = state; write 1 =
+ * CPU0 round trip, 2/3 = CPU0 to KFC/A15 (CPUs 1-3 must be offline), 4/5 =
+ * migrate everything to KFC/A15 (cs_parallel decides how), 6/7 = parallel
+ * only (no fallback), 8/9 = hotplug only).  cpufreq-dt only knows the A15
+ * clock: changing it while the A15 cluster is off hangs, so pin it before 2/4.
  *
- * Caller contract: IRQs off, only cpu0 online, cpu_pm/tick already saved.
+ * exynos5420_cluster_migrate() moves every online CPU to the other cluster.
+ * Parallel (default, like the stock whole-cluster bL_switcher): under
+ * stop_machine every online CPU n hands over to core n of the other cluster
+ * at the same time, no hotplug: SMC save + inbound power-up + GIC-alive flag
+ * one CPU at a time (stock serialised this with switch_gic_lock), a
+ * rendezvous that aborts everyone if any inbound core failed, then every
+ * outbound core saves its context, cleans its L1 and shuts down (CORE); the
+ * last man (lowest online CPU) waits for the others to be off, cleans L1 + L2
+ * and shuts down the cluster, then releases the inbound cores, which wait in
+ * the stub until all outbound cores are off before touching cached memory.
+ * The non-last cores keep ACTLR.SMP set for their SMC_CMD_SHUTDOWN(CORE), as
+ * stock does: clearing it while the firmware shut a sibling down hung the
+ * switch about once per 500-750 switches.  An inbound COMMON (L2) block left
+ * on by the boot loader is power-cycled first, so the inbound L2 starts cold.
+ * Hotplug (fallback, and the old method): CPUs 1-3 offline, CPU0 switched,
+ * CPUs 1-3 remapped to the same cores of the new cluster and back online.
+ *
+ * Every step writes a breadcrumb to the sec_log scratch area (survives the
+ * watchdog reset); the next boot prints the last state ("cs: previous boot").
+ *
+ * exynos5420_switch_cluster() caller contract: IRQs off, only cpu0 online,
+ * cpu_pm/tick already saved.
  */
 
 #define pr_fmt(fmt) "cs: " fmt
@@ -23,15 +48,20 @@
 #include <linux/cpu_pm.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/device.h>
 #include <linux/init.h>
 #include <linux/io.h>
 #include <linux/irqflags.h>
+#include <linux/atomic.h>
+#include <linux/ktime.h>
+#include <linux/math64.h>
 #include <linux/kernel.h>
 #include <linux/moduleparam.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/seq_file.h>
 #include <linux/smp.h>
+#include <linux/stop_machine.h>
 #include <linux/irqchip/arm-gic.h>
 #include <linux/tick.h>
 #include <linux/uaccess.h>
@@ -42,6 +72,9 @@
 #include <asm/cputype.h>
 #include <asm/smp_plat.h>
 #include <asm/suspend.h>
+
+#include <linux/soc/samsung/exynos5420-cluster.h>
+#include <linux/soc/samsung/sec-log.h>
 
 #include "common.h"
 #include "smc.h"
@@ -65,6 +98,10 @@ MODULE_PARM_DESC(cs_suspend, "switch to KFC core 0 for suspend");
 
 bool exynos5420_cs_suspend_enabled(void) { return cs_suspend; }
 
+static bool cs_parallel = true;
+module_param(cs_parallel, bool, 0644);
+MODULE_PARM_DESC(cs_parallel, "migrate all CPUs at once (no hotplug); hotplug stays the fallback");
+
 
 /* ---- state / stats ---- */
 static bool cs_ready;
@@ -81,6 +118,52 @@ struct cs_stats {
 };
 
 static struct cs_stats cs_last;		/* last switch */
+
+/*
+ * Crash breadcrumbs in the reserved page in front of the sec_log ring: they
+ * survive a watchdog reset, and exynos5420_cs_init() prints the previous
+ * boot's before the first switch.  Every word is (switch seq << 8) | stage:
+ * cpu[n] = logical CPU n in a parallel switch (0x01..0x0f before and in
+ * cpu_suspend, 0x20..0x2f after, 0x30.. abort), inb[n] = the inbound stub on
+ * core n (0x10 entered, 0x11 released, 0x12 outbound off, 0x1d parked,
+ * 0x1e an outbound core stayed on), lead = last man / leader steps,
+ * single = the single-CPU switch (suspend path).
+ */
+#define CS_TRACE_MAGIC		0x43535452	/* "CSTR" */
+struct cs_trace {
+	u32 magic;
+	u32 seq;
+	u32 cpu[4];
+	u32 inb[4];
+	u32 lead;
+	u32 single;
+};
+static struct cs_trace __iomem *cs_trace;
+static phys_addr_t cs_trace_phys;
+static u32 cs_seq;
+
+static void cs_tr(u32 __iomem *w, u32 stage)
+{
+	if (!cs_trace)
+		return;
+	writel_relaxed(((cs_seq & 0xffffff) << 8) | stage, w);
+	dsb(st);
+}
+#define CS_TR_CPU(n, x)	do { if (cs_trace) cs_tr(&cs_trace->cpu[(n) & 3], (x)); } while (0)
+#define CS_TR_LEAD(x)	do { if (cs_trace) cs_tr(&cs_trace->lead, (x)); } while (0)
+#define CS_TR_SINGLE(x)	do { if (cs_trace) cs_tr(&cs_trace->single, (x)); } while (0)
+
+/* a new switch: bump the sequence, tell the inbound stub where to write */
+static void cs_tr_begin(void)
+{
+	cs_seq++;
+	if (!cs_trace)
+		return;
+	writel_relaxed(cs_seq, &cs_trace->seq);
+	dsb(st);
+	WRITE_ONCE((&cs_go)[3], cs_trace_phys + offsetof(struct cs_trace, inb));
+	WRITE_ONCE((&cs_go)[4], cs_seq & 0xffffff);
+}
 static unsigned int cs_count, cs_fail;
 
 /* debugfs round-trip results */
@@ -356,6 +439,25 @@ static void cs_inbound_setup(unsigned int ob, struct cs_stats *st)
 	cs_crumb(CS_CRUMB(0x04 | (cs_mpidr() & 0xf00)));
 }
 
+/*
+ * Logical CPUs 1-3 run on cores 1-3 of the cluster CPU0 is on, CPUs 5-7 (never
+ * online) name the same cores of the other cluster.  Rewrite them after CPU0
+ * switched (every path: suspend, migration, debugfs), while they are all
+ * offline, so hotplug boots them on the cluster CPU0 is on.
+ */
+static bool cs_map_ok;
+
+static void cs_remap_secondaries(unsigned int cluster)
+{
+	unsigned int j;
+
+	for (j = 1; j < 8; j++) {
+		if (j == 4)
+			continue;
+		cpu_logical_map(j) = ((j < 4 ? cluster : !cluster) << 8) | (j & 3);
+	}
+}
+
 /**
  * exynos5420_switch_cluster() - move logical cpu0 to core 0 of @target
  * @target: 0 = A15, 1 = KFC (A7)
@@ -395,6 +497,8 @@ int exynos5420_switch_cluster(unsigned int target, bool in_suspend)
 
 	/* Phase A (abortable) */
 	cs_crumb(CS_CRUMB(0x01));
+	cs_tr_begin();
+	CS_TR_SINGLE(0x41);
 
 	/*
 	 * Linux only ever runs logical cpu0 here, so a powered core in the
@@ -456,6 +560,7 @@ int exynos5420_switch_cluster(unsigned int target, bool in_suspend)
 	}
 	cs_ns_write(0, EXYNOS_NS_GIC_FLAG(0));
 	cs_crumb(CS_CRUMB(0x02));
+	CS_TR_SINGLE(0x42);
 
 	/* Phase B (committed) */
 	ret = cs_swap_map(ib << 8);
@@ -463,6 +568,8 @@ int exynos5420_switch_cluster(unsigned int target, bool in_suspend)
 		pr_err("no possible cpu with mpidr %#x\n", ib << 8);
 		goto abort;
 	}
+	if (cs_map_ok)
+		cs_remap_secondaries(ib);
 
 	/*
 	 * Like the vendor bL switcher (bL_switch_to): move every SPI and
@@ -479,11 +586,14 @@ int exynos5420_switch_cluster(unsigned int target, bool in_suspend)
 	 * before cpu_resume: physical address of its status at cs_go + 4.
 	 */
 	WRITE_ONCE((&cs_go)[1], 0x10040000 + EXYNOS_ARM_CORE_STATUS(4 * ob));
+	WRITE_ONCE((&cs_go)[2], 1);
 	cs_set_go(0);
 
+	CS_TR_SINGLE(0x43);
 	ret = cpu_suspend(0, cs_finisher);
 
 	/* now (normally) on the inbound core */
+	CS_TR_SINGLE(0x44);
 	st.mpidr_after = cs_mpidr();
 	st.actlr_after = cs_read_actlr();
 	if (ret || MPIDR_AFFINITY_LEVEL(st.mpidr_after, 1) != ib) {
@@ -494,6 +604,7 @@ int exynos5420_switch_cluster(unsigned int target, bool in_suspend)
 	}
 
 	cs_inbound_setup(ob, &st);
+	CS_TR_SINGLE(0x4f);
 	st.inform4 = pmu_raw_readl(CS_INFORM4);
 	st.ret = 0;
 	cs_last = st;
@@ -518,6 +629,342 @@ fail:
 	return ret;
 }
 
+
+/* ---- parallel whole-cluster switch ---- */
+
+#define CS_PAR_BARRIERS		8
+#define CS_PAR_TMO_US		10000
+
+struct cs_par {
+	unsigned int ob, ib, leader, ncpus;
+	unsigned long cpus;		/* online CPUs: logical n = core n */
+	atomic_t bar[CS_PAR_BARRIERS];
+	atomic_t fail;
+	bool cluster_powered;
+	int err[4];
+	u32 down_tmo;			/* outbound cores the last man gave up on */
+	u32 mpidr_after[4], actlr_after[4];
+	u64 t_in, t_alive, t_resumed, t_done;
+	bool ob_off_tmo, ob_cluster_tmo, ib_common_on;
+};
+
+static struct cs_par cs_par;
+static DEFINE_RAW_SPINLOCK(cs_par_lock);
+
+/* stats (debugfs) */
+static unsigned int cs_par_ok, cs_par_abort, cs_fallback, cs_hp_ok;
+static u32 cs_par_last_us, cs_par_max_us, cs_hp_last_us, cs_hp_max_us;
+static struct cs_par cs_par_last;	/* copy of the last parallel attempt */
+static unsigned long cs_lost;	/* CPUs a hotplug migration lost: retried */
+static u32 cs_par_last_total_us;
+static unsigned int cs_ib_common_on, cs_ob_tmo;	/* warnings */
+/* maxima: stop_machine entry, inbound alive, all resumed, outbound off */
+static u32 cs_par_max_entry_us, cs_par_max_alive_us, cs_par_max_res_us, cs_par_max_done_us;
+
+static void cs_par_sync(struct cs_par *p, unsigned int i)
+{
+	atomic_inc(&p->bar[i]);
+	while (atomic_read(&p->bar[i]) < p->ncpus)
+		cpu_relax();
+}
+
+/* every CPU on the logical map layout of @cluster (cs_map_ok) */
+static void cs_set_map(unsigned int cluster)
+{
+	unsigned int j;
+
+	for (j = 0; j < 8; j++)
+		cpu_logical_map(j) = ((j < 4 ? cluster : !cluster) << 8) | (j & 3);
+}
+
+static int cs_par_finisher(unsigned long n)
+{
+	struct cs_par *p = &cs_par;
+	u32 cfg = EXYNOS_ARM_CORE_CONFIGURATION(4 * p->ob + n);
+	unsigned int i;
+
+	CS_TR_CPU(n, 0x08);
+	if (n != p->leader)
+		exynos_cs_par_down(&cs_go, pmu_base_addr, cfg, CS_TAIL_SMC |
+				   CS_TAIL_NORELEASE | CS_TAIL_CORE |
+				   CS_DOWN_KEEP_SMP);
+
+	/*
+	 * Last man.  The others cleaned their L1 into our L2 and are on their
+	 * way down; wait until they are off (stock: "check for L1 flush of
+	 * non last cores"), then clean everything and take the cluster down.
+	 */
+	for (i = 0; i < 4; i++) {
+		if (i == n || !(p->cpus & BIT(i)))
+			continue;
+		CS_TR_LEAD(0x0a + i);	/* waiting for core i */
+		if (!cs_poll(EXYNOS_ARM_CORE_STATUS(4 * p->ob + i),
+			     S5P_CORE_LOCAL_PWR_EN, 0, CS_PAR_TMO_US))
+			p->down_tmo |= BIT(i);
+	}
+	CS_TR_LEAD(0x09);
+	exynos_cs_par_down(&cs_go, pmu_base_addr, cfg,
+			   CS_DOWN_FLUSH_ALL | CS_TAIL_SMC);
+}
+
+static int cs_par_fn(void *data)
+{
+	struct cs_par *p = data;
+	unsigned int n = smp_processor_id();
+	bool lead = n == p->leader, pm_in = false, tick_in = false;
+	unsigned int us, i;
+	u32 f;
+	int ret;
+
+	CS_TR_CPU(n, 0x01);
+	if (n > 3 || cs_mpidr() != ((p->ob << 8) | n)) {
+		p->err[n & 3] = -EINVAL;
+		atomic_inc(&p->fail);
+	}
+	cs_par_sync(p, 0);
+	CS_TR_CPU(n, 0x02);
+
+	if (lead) {
+		p->t_in = ktime_get_mono_fast_ns();
+		/* a powered core in the target cluster can only be firmware's */
+		if (!atomic_read(&p->fail) && !cs_cores_off(p->ib)) {
+			cs_cluster_cfg_off(p->ib);
+			for (i = 0; i < 4; i++)
+				cs_poll(EXYNOS_ARM_CORE_STATUS(4 * p->ib + i),
+					S5P_CORE_LOCAL_PWR_EN, 0, 1000);
+			if (!cs_cores_off(p->ib)) {
+				p->err[n] = -EBUSY;
+				atomic_inc(&p->fail);
+			}
+		}
+		/*
+		 * The inbound L2 must start cold: its COMMON block should have
+		 * gone off when we left that cluster.  If something (firmware)
+		 * powered it again, its L2 may hold lines from our last stay
+		 * there; power-cycle it so the hardware invalidates it.
+		 */
+		if (!atomic_read(&p->fail) &&
+		    (pmu_raw_readl(EXYNOS_COMMON_STATUS(p->ib)) &
+		     S5P_CORE_LOCAL_PWR_EN)) {
+			p->ib_common_on = true;
+			pmu_raw_writel(0, EXYNOS_COMMON_CONFIGURATION(p->ib));
+			if (!cs_poll(EXYNOS_COMMON_STATUS(p->ib),
+				     S5P_CORE_LOCAL_PWR_EN, 0, 10000)) {
+				p->err[n] = -EBUSY;
+				atomic_inc(&p->fail);
+			}
+		}
+		if (!atomic_read(&p->fail)) {
+			WRITE_ONCE((&cs_go)[1], 0x10040000 +
+				   EXYNOS_ARM_CORE_STATUS(4 * p->ob));
+			WRITE_ONCE((&cs_go)[2], p->cpus);
+			cs_set_go(0);
+			cs_ns_write(__pa_symbol(exynos_cs_inbound),
+				    EXYNOS_NS_SWITCH_ADDR);
+			if ((pmu_raw_readl(EXYNOS_COMMON_STATUS(p->ib)) &
+			     S5P_CORE_LOCAL_PWR_EN) != S5P_CORE_LOCAL_PWR_EN) {
+				pmu_raw_writel(S5P_CORE_LOCAL_PWR_EN,
+					       EXYNOS_COMMON_CONFIGURATION(p->ib));
+				p->cluster_powered = true;
+				if (!cs_poll(EXYNOS_COMMON_STATUS(p->ib),
+					     S5P_CORE_LOCAL_PWR_EN,
+					     S5P_CORE_LOCAL_PWR_EN, 10000)) {
+					p->err[n] = -ETIMEDOUT;
+					atomic_inc(&p->fail);
+				}
+			}
+		}
+	}
+	cs_par_sync(p, 1);
+	CS_TR_CPU(n, 0x03);
+	if (atomic_read(&p->fail))
+		goto abort;
+
+	tick_suspend_local();
+	tick_in = true;
+	ret = cpu_pm_enter();
+	if (ret) {
+		p->err[n] = ret;
+		atomic_inc(&p->fail);
+	} else {
+		pm_in = true;
+		/* SMC save, inbound power-up, GIC-alive: one CPU at a time */
+		raw_spin_lock(&cs_par_lock);
+		cs_ns_write(0, EXYNOS_NS_GIC_FLAG(n));
+		f = cs_ns_read(EXYNOS_NS_CPU_STATE(n));
+		f = (f & ~EXYNOS_CPU_STATE_SWITCH_MASK) |
+		    (CS_FLAGS & EXYNOS_CPU_STATE_SWITCH_MASK);
+		cs_ns_write(f, EXYNOS_NS_CPU_STATE(n));
+		wmb();
+		exynos_smc(SMC_CMD_SAVE, OP_TYPE_CORE, SMC_POWERSTATE_SWITCH, 0);
+		pmu_raw_writel(S5P_CORE_LOCAL_PWR_EN,
+			       EXYNOS_ARM_CORE_CONFIGURATION(4 * p->ib + n));
+		for (us = 0; us <= CS_ALIVE_TMO_US; us++) {
+			if (cs_ns_read(EXYNOS_NS_GIC_FLAG(n)) == 1)
+				break;
+			udelay(1);
+		}
+		if (cs_ns_read(EXYNOS_NS_GIC_FLAG(n)) == 1) {
+			cs_ns_write(0, EXYNOS_NS_GIC_FLAG(n));
+		} else {
+			p->err[n] = -ETIMEDOUT;
+			atomic_inc(&p->fail);
+		}
+		raw_spin_unlock(&cs_par_lock);
+		CS_TR_CPU(n, 0x04);
+	}
+	cs_par_sync(p, 2);
+	CS_TR_CPU(n, 0x05);
+	if (atomic_read(&p->fail))
+		goto abort;
+
+	/* committed: every inbound core is alive and gated in the stub */
+	if (lead) {
+		p->t_alive = ktime_get_mono_fast_ns();
+		/* cpu_suspend() saves under cpu_logical_map(n): the inbound MPIDR */
+		cs_set_map(p->ib);
+	}
+	raw_spin_lock(&cs_par_lock);
+	gic_migrate_target(4 * p->ib + n);
+	raw_spin_unlock(&cs_par_lock);
+	CS_TR_CPU(n, 0x06);
+	cs_par_sync(p, 3);
+	CS_TR_CPU(n, 0x07);
+
+	ret = cpu_suspend(n, cs_par_finisher);
+
+	/* on the inbound core */
+	CS_TR_CPU(n, 0x20);
+	p->mpidr_after[n] = cs_mpidr();
+	p->actlr_after[n] = cs_read_actlr();
+	if (ret || p->mpidr_after[n] != ((p->ib << 8) | n)) {
+		cs_dump("parallel: after cpu_suspend");
+		pr_emerg("CPU%u: parallel switch to %u failed: ret=%d mpidr=%#x\n",
+			 n, p->ib, ret, p->mpidr_after[n]);
+		BUG();
+	}
+	f = cs_ns_read(EXYNOS_NS_CPU_STATE(n));
+	cs_ns_write(f & ~(EXYNOS_CPU_STATE_CORE_SWITCH |
+			  EXYNOS_CPU_STATE_WAIT_FOR_OB_L2FLUSH),
+		    EXYNOS_NS_CPU_STATE(n));
+	cpu_pm_exit();
+	tick_resume_local();
+	CS_TR_CPU(n, 0x21);
+	cs_par_sync(p, 4);
+	CS_TR_CPU(n, 0x22);
+
+	if (lead) {
+		p->t_resumed = ktime_get_mono_fast_ns();
+		cs_ns_write(0, EXYNOS_NS_SWITCH_ADDR);
+		/* as cs_inbound_setup(): outbound cores and cluster off */
+		cs_cluster_cfg_off(p->ob);
+		for (us = 0; us < 10000 && !cs_cores_off(p->ob); us++)
+			udelay(1);
+		p->ob_off_tmo = !cs_cores_off(p->ob);
+		pmu_raw_writel(0, EXYNOS_COMMON_CONFIGURATION(p->ob));
+		p->ob_cluster_tmo = !cs_poll(EXYNOS_COMMON_STATUS(p->ob),
+					     S5P_CORE_LOCAL_PWR_EN, 0, 10000);
+		cs_crumb(CS_CRUMB(0x44 | (cs_mpidr() & 0xf00)));
+		p->t_done = ktime_get_mono_fast_ns();
+		CS_TR_LEAD(0x2f);
+	}
+	CS_TR_CPU(n, 0x2f);
+	return 0;
+
+abort:
+	/* nobody committed: park the inbound cores, undo the power-ups */
+	CS_TR_CPU(n, 0x30);
+	if (lead) {
+		cs_set_go(CS_GO_ABORT);
+		sev();
+	}
+	cs_par_sync(p, 5);
+	if (n < 4) {
+		pmu_raw_writel(0, EXYNOS_ARM_CORE_CONFIGURATION(4 * p->ib + n));
+		f = cs_ns_read(EXYNOS_NS_CPU_STATE(n));
+		cs_ns_write(f & ~(EXYNOS_CPU_STATE_CORE_SWITCH |
+				  EXYNOS_CPU_STATE_WAIT_FOR_OB_L2FLUSH),
+			    EXYNOS_NS_CPU_STATE(n));
+		cs_ns_write(0, EXYNOS_NS_GIC_FLAG(n));
+	}
+	if (pm_in)
+		cpu_pm_exit();
+	if (tick_in)
+		tick_resume_local();
+	cs_par_sync(p, 6);
+	if (lead) {
+		if (p->cluster_powered) {
+			for (us = 0; us < 1000 && !cs_cores_off(p->ib); us++)
+				udelay(1);
+			pmu_raw_writel(0, EXYNOS_COMMON_CONFIGURATION(p->ib));
+		}
+		cs_ns_write(0, EXYNOS_NS_SWITCH_ADDR);
+	}
+	CS_TR_CPU(n, 0x3f);
+	return p->err[n & 3] ? p->err[n & 3] : -EAGAIN;
+}
+
+/* every online CPU to @target at once; cpus_read_lock held */
+static int cs_migrate_parallel(unsigned int target)
+{
+	struct cs_par *p = &cs_par;
+	unsigned int cpu;
+	ktime_t t0;
+	int ret;
+
+	memset(p, 0, sizeof(*p));
+	p->ob = exynos5420_cluster_current();
+	p->ib = target;
+	if (p->ob == target)
+		return 0;
+	for_each_online_cpu(cpu) {
+		if (cpu > 3 || cpu_logical_map(cpu) != ((p->ob << 8) | cpu))
+			return -EINVAL;
+		p->cpus |= BIT(cpu);
+		p->ncpus++;
+	}
+	p->leader = __ffs(p->cpus);
+	cs_tr_begin();
+
+	t0 = ktime_get();
+	ret = stop_machine_cpuslocked(cs_par_fn, p, cpu_online_mask);
+	cs_par_last_total_us = ktime_us_delta(ktime_get(), t0);
+	cs_par_last = *p;
+	if (ret) {
+		cs_par_abort++;
+		pr_warn("parallel switch to %u aborted (%d): err %d %d %d %d\n",
+			target, ret, p->err[0], p->err[1], p->err[2], p->err[3]);
+		return ret;
+	}
+	cs_par_ok++;
+	cs_count++;
+	cs_par_last_us = cs_par_last_total_us;
+	cs_par_max_us = max(cs_par_max_us, cs_par_last_us);
+	cs_par_max_entry_us = max_t(u32, cs_par_max_entry_us,
+				    div_u64(p->t_in - ktime_to_ns(t0), 1000));
+	cs_par_max_alive_us = max_t(u32, cs_par_max_alive_us,
+				    div_u64(p->t_alive - p->t_in, 1000));
+	cs_par_max_res_us = max_t(u32, cs_par_max_res_us,
+				  div_u64(p->t_resumed - p->t_in, 1000));
+	cs_par_max_done_us = max_t(u32, cs_par_max_done_us,
+				   div_u64(p->t_done - p->t_in, 1000));
+	if (p->ib_common_on) {
+		cs_ib_common_on++;
+		pr_warn("warning: inbound cluster %u COMMON was still on, power-cycled it (L2 cold)\n",
+			p->ib);
+	}
+	if (p->down_tmo || p->ob_off_tmo || p->ob_cluster_tmo) {
+		cs_ob_tmo++;
+		pr_warn("warning: parallel switch: down_tmo=%#x ob_off_tmo=%d ob_cluster_tmo=%d\n",
+			p->down_tmo, p->ob_off_tmo, p->ob_cluster_tmo);
+	}
+	for (cpu = 0; cpu < 4; cpu++)
+		if ((p->cpus & BIT(cpu)) && !(p->actlr_after[cpu] & BIT(6)))
+			pr_warn("CPU%u: ACTLR.SMP clear after switch (%#x)\n",
+				cpu, p->actlr_after[cpu]);
+	return 0;
+}
+
 /* ---- debugfs: exynos/cluster_switch ---- */
 
 static void cs_seq_stats(struct seq_file *m, const char *name,
@@ -532,8 +979,16 @@ static void cs_seq_stats(struct seq_file *m, const char *name,
 		   name, s->ob_off_tmo, s->ob_cluster_tmo, s->inform4);
 }
 
+static void cs_read_core(void *info)
+{
+	((u32 *)info)[smp_processor_id()] = cs_mpidr();
+}
+
 static int cs_show(struct seq_file *m, void *v)
 {
+	u32 core[NR_CPUS];
+	unsigned int cpu;
+
 	seq_printf(m, "ready=%d switches=%u failures=%u\n", cs_ready,
 		   cs_count, cs_fail);
 	seq_printf(m, "now: mpidr=%#x actlr=%#x nsacr=%#x\n",
@@ -541,7 +996,42 @@ static int cs_show(struct seq_file *m, void *v)
 	seq_printf(m, "logical map: cpu0=%#x cpu4=%#x\n",
 		   cpu_logical_map(0),
 		   nr_cpu_ids > 4 ? cpu_logical_map(4) : MPIDR_INVALID);
+	/* the core each online CPU really runs on (MPIDR read on that CPU) */
+	cpus_read_lock();
+	seq_puts(m, "cores:");
+	for_each_online_cpu(cpu) {
+		core[cpu] = MPIDR_INVALID;
+		smp_call_function_single(cpu, cs_read_core, core, 1);
+		seq_printf(m, " %u=%#x", cpu, core[cpu]);
+	}
+	seq_putc(m, '\n');
+	cpus_read_unlock();
 	cs_seq_stats(m, "last", &cs_last);
+	seq_printf(m, "parallel=%d ok=%u aborts=%u fallbacks=%u last_us=%u max_us=%u | hotplug ok=%u last_us=%u max_us=%u lost=%#lx\n",
+		   cs_parallel, cs_par_ok, cs_par_abort, cs_fallback,
+		   cs_par_last_us, cs_par_max_us, cs_hp_ok, cs_hp_last_us,
+		   cs_hp_max_us, cs_lost);
+	if (cs_par_last.ncpus) {
+		const struct cs_par *p = &cs_par_last;
+
+		seq_printf(m, "par.last: %u->%u cpus=%#lx leader=%u total=%uus alive=%lluus resumed=%lluus done=%lluus err=%d,%d,%d,%d down_tmo=%#x ob_off_tmo=%d ob_cluster_tmo=%d\n",
+			   p->ob, p->ib, p->cpus, p->leader, cs_par_last_total_us,
+			   p->t_alive ? div_u64(p->t_alive - p->t_in, 1000) : 0,
+			   p->t_resumed ? div_u64(p->t_resumed - p->t_in, 1000) : 0,
+			   p->t_done ? div_u64(p->t_done - p->t_in, 1000) : 0,
+			   p->err[0], p->err[1], p->err[2], p->err[3],
+			   p->down_tmo, p->ob_off_tmo, p->ob_cluster_tmo);
+		seq_printf(m, "par.warn: ib_common_on=%u ob_tmo=%u seq=%u\n",
+			   cs_ib_common_on, cs_ob_tmo, cs_seq);
+		seq_printf(m, "par.max: entry=%uus alive=%uus resumed=%uus done=%uus\n",
+			   cs_par_max_entry_us, cs_par_max_alive_us,
+			   cs_par_max_res_us, cs_par_max_done_us);
+		seq_printf(m, "par.last: mpidr %#x %#x %#x %#x actlr %#x %#x %#x %#x\n",
+			   p->mpidr_after[0], p->mpidr_after[1],
+			   p->mpidr_after[2], p->mpidr_after[3],
+			   p->actlr_after[0], p->actlr_after[1],
+			   p->actlr_after[2], p->actlr_after[3]);
+	}
 	if (cs_rt.done) {
 		seq_printf(m, "rt: ret=%d ret_back=%d mpidr_mid=%#x mpidr_final=%#x\n",
 			   cs_rt.ret, cs_rt.ret_back, cs_rt.mpidr_mid,
@@ -561,17 +1051,11 @@ static int cs_open(struct inode *inode, struct file *file)
 	return single_open(file, cs_show, NULL);
 }
 
-static ssize_t cs_write(struct file *file, const char __user *ubuf,
-			size_t len, loff_t *ppos)
+/* CPU0 to core 0 of @target; CPUs 1..7 must be offline. */
+static int cs_move_boot_cpu(unsigned int target, bool roundtrip)
 {
-	unsigned int here, val;
+	unsigned int here;
 	int ret;
-
-	ret = kstrtouint_from_user(ubuf, len, 0, &val);
-	if (ret)
-		return ret;
-	if (!cs_ready)
-		return -ENODEV;
 
 	cpus_read_lock();
 	if (num_online_cpus() != 1 || !cpu_online(0)) {
@@ -592,11 +1076,11 @@ static ssize_t cs_write(struct file *file, const char __user *ubuf,
 
 	cs_rt.actlr_cpu0_start = cs_read_actlr();
 	here = MPIDR_AFFINITY_LEVEL(cs_mpidr(), 1);
-	cs_rt.ret = exynos5420_switch_cluster(!here, false);
+	cs_rt.ret = exynos5420_switch_cluster(roundtrip ? !here : target, false);
 	cs_rt.there = cs_last;
 	cs_rt.mpidr_mid = cs_mpidr();
 	cs_rt.actlr_kfc = cs_read_actlr();
-	if (!cs_rt.ret) {
+	if (!cs_rt.ret && roundtrip) {
 		cs_rt.ret_back = exynos5420_switch_cluster(here, false);
 		cs_rt.back = cs_last;
 	}
@@ -614,6 +1098,153 @@ out_irq:
 	pr_info("rt: ret=%d mid mpidr=%#x actlr=%#x final mpidr=%#x actlr=%#x (start actlr=%#x)\n",
 		ret, cs_rt.mpidr_mid, cs_rt.actlr_kfc, cs_rt.mpidr_final,
 		cs_rt.actlr_final, cs_rt.actlr_cpu0_start);
+	return ret;
+}
+
+/* cluster logical CPU0 runs on: 0 = A15, 1 = KFC */
+unsigned int exynos5420_cluster_current(void)
+{
+	return MPIDR_AFFINITY_LEVEL(cpu_logical_map(0), 1);
+}
+EXPORT_SYMBOL_GPL(exynos5420_cluster_current);
+
+/* hotplug method: CPUs 1-3 offline, CPU0 switched, CPUs 1-3 back */
+static int cs_migrate_hotplug(unsigned int target)
+{
+	unsigned long was_online = cs_lost;
+	unsigned int cpu;
+	ktime_t t0 = ktime_get();
+	int ret = 0, err;
+
+	for (cpu = 1; cpu < 4; cpu++) {
+		if (!cpu_online(cpu))
+			continue;
+		err = device_offline(get_cpu_device(cpu));
+		if (err < 0) {
+			pr_err("migrate: CPU%u offline failed (%d)\n", cpu, err);
+			ret = err;
+			break;
+		}
+		was_online |= BIT(cpu);
+	}
+	if (!ret)
+		ret = cs_move_boot_cpu(target, false);
+
+	cs_lost = 0;
+	for (cpu = 1; cpu < 4; cpu++) {
+		if (!(was_online & BIT(cpu)) || cpu_online(cpu))
+			continue;
+		err = device_online(get_cpu_device(cpu));
+		if (err < 0) {
+			cs_lost |= BIT(cpu);
+			pr_err("migrate: CPU%u (core %#x) did not come back (%d)\n",
+			       cpu, cpu_logical_map(cpu), err);
+		}
+	}
+	if (!ret) {
+		cs_hp_ok++;
+		cs_hp_last_us = ktime_us_delta(ktime_get(), t0);
+		cs_hp_max_us = max(cs_hp_max_us, cs_hp_last_us);
+	}
+	return ret;
+}
+
+#define CS_HOW_AUTO	0
+#define CS_HOW_PAR	1
+#define CS_HOW_HP	2
+
+static int cs_migrate(unsigned int target, int how)
+{
+	unsigned int cpu;
+	int ret = 0, err;
+
+	if (!cs_ready || !cs_map_ok || target > 1)
+		return -ENODEV;
+
+	lock_device_hotplug();
+	if (exynos5420_cluster_current() == target)
+		goto out;
+
+	if (how == CS_HOW_PAR || (how == CS_HOW_AUTO && cs_parallel)) {
+		cpus_read_lock();
+		ret = cs_migrate_parallel(target);
+		cpus_read_unlock();
+		if (!ret || how == CS_HOW_PAR)
+			goto lost;
+		cs_fallback++;
+		pr_warn("falling back to the hotplug migration\n");
+	}
+	ret = cs_migrate_hotplug(target);
+	goto out;
+
+lost:
+	/* CPUs an earlier hotplug migration lost: they boot on @target now */
+	for (cpu = 1; cpu < 4; cpu++) {
+		if (!(cs_lost & BIT(cpu)) || cpu_online(cpu))
+			continue;
+		err = device_online(get_cpu_device(cpu));
+		if (err >= 0)
+			cs_lost &= ~BIT(cpu);
+	}
+out:
+	unlock_device_hotplug();
+	return ret;
+}
+
+/**
+ * exynos5420_cluster_migrate() - move every online CPU to the other cluster
+ * @target: 0 = A15, 1 = KFC (A7)
+ *
+ * With cs_parallel (default) all online CPUs switch at once under
+ * stop_machine, no hotplug (a few ms); if that aborts before the point of no
+ * return (an inbound core did not come up) it falls back to the hotplug
+ * method: CPUs 1-3 offline, CPU0 moved to core 0 of @target, CPUs 1-3 pointed
+ * at cores 1-3 of @target and brought back.  Must not be called with the CPU
+ * hotplug lock or a cpufreq policy lock held.  Returns 0 (on @target; a
+ * secondary that failed to come back is logged and left offline) or a
+ * negative error (still on the old cluster, CPUs restored).
+ */
+int exynos5420_cluster_migrate(unsigned int target)
+{
+	return cs_migrate(target, CS_HOW_AUTO);
+}
+EXPORT_SYMBOL_GPL(exynos5420_cluster_migrate);
+
+static ssize_t cs_write(struct file *file, const char __user *ubuf,
+			size_t len, loff_t *ppos)
+{
+	unsigned int val;
+	int ret;
+
+	ret = kstrtouint_from_user(ubuf, len, 0, &val);
+	if (ret)
+		return ret;
+	if (!cs_ready)
+		return -ENODEV;
+
+	switch (val) {
+	case 1:
+		ret = cs_move_boot_cpu(0, true);
+		break;
+	case 2:
+	case 3:
+		ret = cs_move_boot_cpu(3 - val, false);
+		break;
+	case 4:
+	case 5:
+		ret = exynos5420_cluster_migrate(5 - val);
+		break;
+	case 6:
+	case 7:
+		ret = cs_migrate(7 - val, CS_HOW_PAR);
+		break;
+	case 8:
+	case 9:
+		ret = cs_migrate(9 - val, CS_HOW_HP);
+		break;
+	default:
+		return -EINVAL;
+	}
 
 	return ret ? ret : len;
 }
@@ -670,6 +1301,7 @@ static int __init exynos5420_cs_init(void)
 {
 	struct device_node *np;
 	struct dentry *dir;
+	unsigned int i;
 
 	if (!of_machine_is_compatible("samsung,exynos5420"))
 		return 0;
@@ -694,8 +1326,42 @@ static int __init exynos5420_cs_init(void)
 				     CS_MAX_GIC_REGS);
 	}
 
+	{
+		size_t len = 0;
+		phys_addr_t ph = sec_log_scratch(&len);
+
+		if (ph && len >= sizeof(struct cs_trace))
+			cs_trace = ioremap_wc(ph, sizeof(struct cs_trace));
+		if (cs_trace) {
+			cs_trace_phys = ph;
+			if (readl_relaxed(&cs_trace->magic) == CS_TRACE_MAGIC)
+				pr_info("previous boot: seq=%u cpu %08x %08x %08x %08x inb %08x %08x %08x %08x lead %08x single %08x\n",
+					readl_relaxed(&cs_trace->seq),
+					readl_relaxed(&cs_trace->cpu[0]),
+					readl_relaxed(&cs_trace->cpu[1]),
+					readl_relaxed(&cs_trace->cpu[2]),
+					readl_relaxed(&cs_trace->cpu[3]),
+					readl_relaxed(&cs_trace->inb[0]),
+					readl_relaxed(&cs_trace->inb[1]),
+					readl_relaxed(&cs_trace->inb[2]),
+					readl_relaxed(&cs_trace->inb[3]),
+					readl_relaxed(&cs_trace->lead),
+					readl_relaxed(&cs_trace->single));
+			memset_io(cs_trace, 0, sizeof(struct cs_trace));
+			writel_relaxed(CS_TRACE_MAGIC, &cs_trace->magic);
+			dsb(st);
+		}
+	}
+
 	cs_ready = true;
 	cpu_pm_register_notifier(&cs_gic_pm_nb);
+
+	/* the remap in cs_remap_secondaries() assumes the stock 8-CPU layout */
+	cs_map_ok = nr_cpu_ids == 8;
+	for (i = 0; cs_map_ok && i < 8; i++)
+		cs_map_ok = cpu_logical_map(i) == ((i / 4) << 8 | (i & 3));
+	if (!cs_map_ok)
+		pr_warn("unexpected CPU map, cluster migration disabled\n");
 
 	dir = debugfs_lookup("exynos", NULL);
 	if (!dir)

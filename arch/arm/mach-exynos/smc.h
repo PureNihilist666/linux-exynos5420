@@ -62,4 +62,11 @@ extern void exynos_smc(u32 cmd, u32 arg1, u32 arg2, u32 arg3);
 #define EXYNOS_CPU_STATE_WAIT_FOR_OB_L2FLUSH	(1 << 5)
 #define EXYNOS_CPU_STATE_SWITCH_MASK		0x3f
 
+/* exynos_cs_finish_tail() / exynos_cs_par_down() flags (cluster-switch) */
+#define CS_TAIL_SMC		0x001	/* SMC_CMD_SHUTDOWN, else WFI */
+#define CS_TAIL_NORELEASE	0x002	/* don't release the inbound cores */
+#define CS_TAIL_CORE		0x004	/* OP_TYPE_CORE, else OP_TYPE_CLUSTER */
+#define CS_DOWN_FLUSH_ALL	0x100	/* flush L1 + L2, else L1 only */
+#define CS_DOWN_KEEP_SMP	0x200	/* stay in coherency (ACTLR.SMP) for the SMC */
+
 #endif

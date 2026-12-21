@@ -137,7 +137,9 @@ extern u32 cs_go;
 void exynos_cs_inbound(void);
 void exynos_cs_park(void);
 void __noreturn exynos_cs_finish_tail(u32 *go, void __iomem *pmu,
-				      u32 core_cfg_off, u32 shutdown);
+				      u32 core_cfg_off, u32 flags);
+void __noreturn exynos_cs_par_down(u32 *go, void __iomem *pmu,
+				   u32 core_cfg_off, u32 flags);
 int exynos5420_switch_cluster(unsigned int target, bool in_suspend);
 bool exynos5420_cs_suspend_enabled(void);
 #else
