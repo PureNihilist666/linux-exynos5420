@@ -21,12 +21,14 @@
  *                 write a line in the same format to change one OPP
  *   hispeed_freq  0 = off
  *   hispeed_load  percent
+ *   fast_down     1 = step down straight to the lowest OPP that fits the load
  */
 
 #include <linux/devfreq.h>
 #include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/slab.h>
+#include <linux/string.h>
 #include "governor.h"
 
 struct stepped_level {
@@ -40,28 +42,65 @@ struct stepped_data {
 	unsigned int nr;
 	unsigned long hispeed_freq;
 	unsigned int hispeed_load;
+	unsigned int fast_down;		/* step down to the lowest fitting OPP */
 	unsigned int below;		/* samples in a row below 'down' */
 };
 
 #define STEPPED_UP	90
 #define STEPPED_MARGIN	5
 
-static void stepped_set_defaults(struct devfreq *df, struct stepped_data *d)
+static void stepped_set_defaults(struct devfreq *df, struct stepped_data *d,
+				 unsigned int up, unsigned int margin,
+				 unsigned int stay)
 {
 	unsigned int i, down;
 
 	for (i = 0; i < d->nr; i++) {
 		down = 0;
 		if (i > 0 && df->freq_table[i]) {
-			down = div64_u64((u64)STEPPED_UP * df->freq_table[i - 1] +
+			down = div64_u64((u64)up * df->freq_table[i - 1] +
 					 df->freq_table[i] / 2, df->freq_table[i]);
-			down = down > STEPPED_MARGIN ? down - STEPPED_MARGIN : 0;
+			down = down > margin ? down - margin : 0;
 		}
-		d->lvl[i] = (struct stepped_level){ down, STEPPED_UP, 1 };
+		d->lvl[i] = (struct stepped_level){ down, up, stay };
 	}
 	d->hispeed_freq = 0;
 	d->hispeed_load = 95;
 }
+
+/**
+ * devfreq_stepped_tune() - set every OPP's thresholds from one up threshold
+ * @df:		devfreq device running the stepped governor
+ * @up:		step up above this load (percent) at every OPP
+ * @margin:	step down below the load the next lower OPP would see at @up,
+ *		less @margin
+ * @stay:	samples in a row below the down threshold before stepping down
+ * @fast_down:	when stepping down, go straight to the lowest OPP at which the
+ *		current load (scaled by the frequency ratio) stays at least
+ *		STEPPED_MARGIN below that OPP's up threshold, not one OPP
+ *
+ * For drivers whose load measure differs from the GPU's (the defaults).
+ * Return: 0, or -EINVAL if @df isn't running the stepped governor.
+ */
+int devfreq_stepped_tune(struct devfreq *df, unsigned int up,
+			 unsigned int margin, unsigned int stay, bool fast_down)
+{
+	struct stepped_data *d;
+	int ret = -EINVAL;
+
+	if (!up || up > 100 || !stay)
+		return -EINVAL;
+	mutex_lock(&df->lock);
+	d = df->governor_data;
+	if (d && df->governor && !strcmp(df->governor->name, DEVFREQ_GOV_STEPPED)) {
+		stepped_set_defaults(df, d, up, margin, stay);
+		d->fast_down = fast_down;
+		ret = 0;
+	}
+	mutex_unlock(&df->lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(devfreq_stepped_tune);
 
 /* index of the highest table entry <= freq (table is ascending) */
 static unsigned int stepped_index(struct devfreq *df, unsigned long freq)
@@ -112,7 +151,15 @@ static int stepped_get_target_freq(struct devfreq *df, unsigned long *freq)
 		d->below = 0;
 	} else if (load < d->lvl[i].down && i > 0) {
 		if (++d->below >= max(d->lvl[i].stay, 1U)) {
-			*freq = df->freq_table[i - 1];
+			unsigned int j = i - 1;
+
+			/* load at OPP j would be load * f[i] / f[j] */
+			while (d->fast_down && j > 0 &&
+			       div64_u64((u64)load * df->freq_table[i],
+					 df->freq_table[j - 1]) + STEPPED_MARGIN <
+			       d->lvl[j - 1].up)
+				j--;
+			*freq = df->freq_table[j];
 			d->below = 0;
 		}
 	} else {
@@ -206,11 +253,13 @@ static DEVICE_ATTR_RW(name)
 
 STEPPED_ATTR(hispeed_freq, ULONG_MAX);
 STEPPED_ATTR(hispeed_load, 100);
+STEPPED_ATTR(fast_down, 1);
 
 static struct attribute *stepped_attrs[] = {
 	&dev_attr_thresholds.attr,
 	&dev_attr_hispeed_freq.attr,
 	&dev_attr_hispeed_load.attr,
+	&dev_attr_fast_down.attr,
 	NULL,
 };
 
@@ -236,7 +285,7 @@ static int stepped_init(struct devfreq *df)
 		kfree(d);
 		return -ENOMEM;
 	}
-	stepped_set_defaults(df, d);
+	stepped_set_defaults(df, d, STEPPED_UP, STEPPED_MARGIN, 1);
 
 	mutex_lock(&df->lock);
 	df->governor_data = d;

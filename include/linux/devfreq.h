@@ -229,6 +229,18 @@ struct devfreq_freqs {
 	unsigned long new;
 };
 
+#if IS_ENABLED(CONFIG_DEVFREQ_GOV_STEPPED)
+int devfreq_stepped_tune(struct devfreq *df, unsigned int up,
+			 unsigned int margin, unsigned int stay, bool fast_down);
+#else
+static inline int devfreq_stepped_tune(struct devfreq *df, unsigned int up,
+				       unsigned int margin, unsigned int stay,
+				       bool fast_down)
+{
+	return -ENODEV;
+}
+#endif
+
 #if defined(CONFIG_PM_DEVFREQ)
 struct devfreq *devfreq_add_device(struct device *dev,
 				struct devfreq_dev_profile *profile,
