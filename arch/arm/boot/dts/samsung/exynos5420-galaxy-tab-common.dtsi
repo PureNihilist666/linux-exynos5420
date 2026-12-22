@@ -1399,10 +1399,6 @@
 	snps,usb2-gadget-lpm-disable;
 };
 
-&usbdrd_dwc3_1 {
-	dr_mode = "peripheral";
-};
-
 &usbdrd3_0 {
 	vdd33-supply = <&ldo9_reg>;
 	vdd10-supply = <&ldo11_reg>;
@@ -1413,9 +1409,17 @@
 	samsung,keep-clocks-in-suspend;
 };
 
+/*
+ * DRD 1 isn't wired to anything (one micro-USB port, on DRD 0): the vendor
+ * kernel builds it as a dummy (USB3_DRD_CH1 off) and shuts its PHY down at
+ * boot.  Enabled, its idle controller and PHY cost ~15 mA.
+ */
 &usbdrd3_1 {
-	vdd33-supply = <&ldo9_reg>;
-	vdd10-supply = <&ldo11_reg>;
+	status = "disabled";
+};
+
+&usbdrd_phy1 {
+	status = "disabled";
 };
 
 &pmu_system_controller {
