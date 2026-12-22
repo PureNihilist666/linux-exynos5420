@@ -54,6 +54,16 @@ properties:
       gating the clocks of the first DRD controller during system suspend
       stalls the SoC.
 
+  samsung,usb-cable-extcon:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      Cable detector (extcon provider, e.g. a MUIC) that reports whether a USB
+      data cable (EXTCON_USB or EXTCON_CHG_USB_CDP) is attached. With it the
+      DWC3 core may runtime-suspend while no data cable is attached and is
+      resumed when one is, for a peripheral-only port that can't detect VBUS
+      itself. Not "extcon", which would make the detector a probe dependency
+      of the controller.
+
 patternProperties:
   "^usb@[0-9a-f]+$":
     $ref: snps,dwc3.yaml#
