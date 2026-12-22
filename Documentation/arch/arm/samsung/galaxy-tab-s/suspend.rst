@@ -107,6 +107,9 @@ the noirq phase. DRD1 gates fine. Until the cause is known DRD0 keeps its
 clocks and supplies (``samsung,keep-clocks-in-suspend`` on ``usbdrd3_0``).
 Peach Chromebooks (same SoC family) run both DRDs in host mode and don't hit
 this.
+DRD1 itself is disabled in the device tree, and DRD0 is usually already
+runtime-suspended when unplugged (see :doc:`usb`). Plugging or pulling the
+cable wakes the system (MAX77888 ``wakeup-source``).
 
 Wake sources
 ============

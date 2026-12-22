@@ -27,6 +27,7 @@ speed group 4, bootloader T700XXS1CRI2) and will differ somewhat between units.
    thermal
    suspend
    storage
+   usb
    battery
    firmware
    stock-vs-mainline
@@ -68,7 +69,8 @@ Bus DVFS                      works: MIF (DRAM) and INT devfreq with ASV voltage
 Thermal                       works: CPU/GPU throttling, power allocator (IPA)
 eMMC / SD                     works: HS400 Enhanced Strobe / UHS-I SDR104
 Charger, fuel gauge           works: MAX77888 charger + MUIC, MAX17050
-USB                           works: peripheral (gadget) mode; host/OTG not set up
+USB                           works: peripheral (gadget) mode, runtime PM follows the cable,
+                              wake on plug, CDP 1.5 A; host/OTG not set up
 Suspend to RAM                works (needs the A7-cluster hand-off, see :doc:`suspend`)
 A7 (LITTLE) cluster           only used inside suspend; CCI is disabled on the board
 Sensors                       works: BMI055 accel + gyro (IRQs, mount matrices), CM3323 light

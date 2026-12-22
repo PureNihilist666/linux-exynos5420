@@ -18,8 +18,10 @@ MAX77888 (charger + MUIC)
 - Mainline DT: ``simple-battery``, charger constant voltage 4350 mV, minimum
   system voltage 3.6 V, input threshold 4.3 V. Readback after probe:
   ``CNFG_04`` 0xdd (4350 mV), ``CNFG_02`` 0xad (1800 mA).
-- The driver treats a charging downstream port (CDP) like a standard PC port
-  (SDP, 500 mA), although a CDP may deliver 1.5 A.
+- Input limit by port type: PC port (SDP) 500 mA, charging downstream port
+  (CDP) 1.5 A, wall charger (DCP) 1800 mA. A CDP also carries USB data (see
+  :doc:`usb`).
+- Cable changes wake the system (``wakeup-source`` on the MFD node).
 - The charger and MUIC are child devices of the MFD: if modules are loaded by
   a single coldplug pass they appear after it; run coldplug again.
 - USB role switching is not wired up ("USB role switch not found" is

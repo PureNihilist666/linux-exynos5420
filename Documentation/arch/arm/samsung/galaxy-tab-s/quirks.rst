@@ -55,4 +55,9 @@ Peripherals
 - ``btsdio`` binds to an SDIO function that isn't Bluetooth; blacklist it.
 - The MAX77888 child devices appear after the MFD probes; coldplug twice.
 - USB 2.0 LPM breaks gadget latency; disable it.
+- A runtime-suspended DWC3 core doesn't see a cable: its runtime PM follows
+  the MUIC (``samsung,usb-cable-extcon``). Don't use an ``extcon`` phandle
+  for it: fw_devlink then holds USB back until the MUIC module loads.
+- The MUIC reports "no cable" for 20 s after it probes.
+- The upstream MUIC driver didn't route USB data for a CDP.
 - The SD card supply is the TF_EN GPIO.
