@@ -973,6 +973,28 @@ static int max77693_muic_chg_handler(struct max77693_muic_info *info)
 		}
 		break;
 	case MAX77693_CHARGER_TYPE_DOWNSTREAM_PORT:
+		/*
+		 * A charging downstream port carries data too: route D+/D- to
+		 * the AP USB PHY and power it (SAFEOUT1) as for a standard
+		 * port. EXTCON_USB stays clear so chargers see a CDP.
+		 */
+		ret = max77693_muic_set_path(info, info->path_usb, attached);
+		if (ret < 0)
+			return ret;
+
+		if (info->safeout_for_usb) {
+			ret = regmap_update_bits(info->max77693->regmap,
+				MAX77693_CHG_REG_SAFEOUT_CTRL,
+				SAFEOUT_CTRL_ENSAFEOUT1_MASK,
+				attached << SAFEOUT_CTRL_ENSAFEOUT1_SHIFT);
+			if (ret < 0)
+				return ret;
+		}
+
+		if (info->role_sw)
+			usb_role_switch_set_role(info->role_sw, attached ?
+						 USB_ROLE_DEVICE : USB_ROLE_NONE);
+
 		extcon_set_state_sync(info->edev, EXTCON_CHG_USB_CDP,
 					attached);
 		break;
