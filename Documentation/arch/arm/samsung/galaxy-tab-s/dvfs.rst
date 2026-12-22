@@ -76,7 +76,35 @@ MIF (DRAM) devfreq
 the vendor DREX values (``exynos5420_bus_mif.c``; SBOOT programs the same
 800 MHz row). A separate BPLL rate table is needed. OPPs 200-800 MHz
 (160 MHz left out); idles at 200 MHz. 600 s of random switching with a memory
-checker: 0 errors.
+checker: 0 errors. The driver runs in polling mode here (100 ms, PPMU
+counters); its load is proportional to bandwidth.
+
+Policy:
+
+- **Stepped governor** (``devfreq_stepped_tune()``: step up one OPP above
+  70 % load, down after 3 samples below what the next lower OPP would read,
+  straight to the lowest OPP the load fits). Upstream's ``simple_ondemand``
+  with upthreshold 10 jumps to 800 MHz as soon as anything streams: a
+  full-screen 60 fps GPU animation sat at 800 MHz with 31 % load.
+  ``exynos5422_dmc.stepped=0`` restores it; its thresholds are in debugfs
+  (``10c20000.memory-controller/``).
+- **CPU-driven floor** from ``exynos5420-bl-cpufreq`` (vendor table): A15 at
+  1.6 GHz and up 732 MHz, 1.2 GHz 666, 1 GHz 532, below 400 MHz; A7 at 1 GHz
+  and up 266 MHz. Work that waits on memory latency shows a low bus load but
+  runs 2.4x faster at 800 than at 266 MHz.
+- An updating display needs at least 266 MHz: at 200 MHz a 60 fps animation
+  drops a frame every ~20 s and continuous fbdev updates went black. A static
+  (self-refreshing) panel is fine at 200 MHz. Too low a DRAM clock also makes
+  the GPU raise its own clock, which costs more than it saves.
+
+Measured on one SM-T700 (battery current, brightness 135): a full-screen
+60 fps GPU animation settles at 400 MHz instead of 800 for 35-59 mA less
+(~7-10 %) at the same frame rate; touch-driven CPU replays and light screen
+updates are unchanged; DRAM at 800 instead of 200 MHz costs ~26 mA at idle.
+
+Fixed along the way: in polling mode the driver never reported its current
+frequency to devfreq, so every governor worked from a stale value
+(``simple_ondemand`` could only ever pick 200 or 800 MHz).
 
 INT devfreq
 ===========

@@ -104,7 +104,8 @@ for +20 ms launch latency (a "battery saver" mode). Every A7 profile misses
 
 Parameters: ``/sys/module/exynos5420_bl_cpufreq/parameters/`` (``enable=0``:
 A15 only; ``boost_kick``: boost as if a touch arrived; counters
-``switches_up/down``, ``max_switch_us``).
+``switches_up/down``, ``max_switch_us``; ``mif_floor``: the DRAM clock floor
+per CPU clock, see :doc:`dvfs`).
 
 The A15 OPPs are 900 MHz-1.8 GHz with per-chip voltages from the ASV fuses
 (see :doc:`dvfs`).
