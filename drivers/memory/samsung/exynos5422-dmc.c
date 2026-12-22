@@ -948,6 +948,10 @@ static int exynos5_dmc_get_status(struct device *dev,
 		if (ret < 0)
 			return -EINVAL;
 
+		mutex_lock(&dmc->lock);
+		stat->current_frequency = dmc->curr_rate;
+		mutex_unlock(&dmc->lock);
+
 		/* To protect from overflow, divide by 1024 */
 		stat->busy_time = load >> 10;
 		stat->total_time = total >> 10;
