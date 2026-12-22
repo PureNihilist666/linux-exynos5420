@@ -13,6 +13,9 @@
 #include <linux/slab.h>
 #include <linux/platform_device.h>
 #include <linux/clk.h>
+#include <linux/extcon.h>
+#include <linux/pm_runtime.h>
+#include <linux/workqueue.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/regulator/consumer.h>
@@ -37,7 +40,155 @@ struct dwc3_exynos {
 	struct regulator	*vdd10;
 
 	bool			keep_clocks;
+
+	/* optional: runtime PM of the dwc3 core follows a USB cable extcon */
+	struct extcon_dev	*edev;
+	struct notifier_block	cable_nb;
+	struct notifier_block	cdp_nb;
+	struct delayed_work	cable_work;
+	struct device		*core;
+	unsigned int		cable_tries;
+	bool			cable_held;
+	bool			rpm_allowed;
 };
+
+#define DWC3_EXYNOS_CABLE_RETRY_MS	1000
+#define DWC3_EXYNOS_CABLE_TRIES		120
+/*
+ * Not "extcon": fw_devlink would make the cable detector a probe supplier of
+ * the glue, and with the detector in a module USB would only come up when that
+ * module loads (too late for a USB-network boot).
+ */
+#define DWC3_EXYNOS_CABLE_PROP		"samsung,usb-cable-extcon"
+
+/*
+ * The dwc3 core probes with runtime PM forbidden, so a peripheral-only port
+ * keeps its controller and PHYs powered with no cable (Galaxy Tab S: ~15 mA
+ * per controller), and a runtime-suspended core doesn't notice a cable on its
+ * own.  With a "samsung,usb-cable-extcon" phandle (the MUIC/charger detector)
+ * the glue allows runtime PM on the core and holds a reference while a data
+ * cable (EXTCON_USB, or EXTCON_CHG_USB_CDP, which max77693 reports alone) is
+ * attached: the core suspends on detach and resumes on attach.
+ * The extcon provider may be a module that loads after USB is needed at boot,
+ * so it is looked up lazily; until then the core stays powered, as without
+ * the property.  Some detectors (max77693-muic) report "detached" until their
+ * first detection, up to 20 s after probe: a detached first reading only takes
+ * effect after a grace period, or at the first real cable event.
+ */
+#define DWC3_EXYNOS_CABLE_GRACE_MS	30000
+
+/* a data cable: SDP (EXTCON_USB) or a charging downstream port (CDP) */
+static bool dwc3_exynos_cable_data(struct extcon_dev *edev)
+{
+	return extcon_get_state(edev, EXTCON_USB) > 0 ||
+	       extcon_get_state(edev, EXTCON_CHG_USB_CDP) > 0;
+}
+
+static void dwc3_exynos_cable_sync(struct dwc3_exynos *exynos)
+{
+	bool attached = dwc3_exynos_cable_data(exynos->edev);
+
+	if (attached && !exynos->cable_held) {
+		/* fails while system PM has runtime PM disabled: retry later */
+		if (pm_runtime_resume_and_get(exynos->core) < 0) {
+			queue_delayed_work(system_freezable_wq,
+					   &exynos->cable_work,
+					   msecs_to_jiffies(100));
+			return;
+		}
+		exynos->cable_held = true;
+	} else if (!attached && exynos->cable_held) {
+		pm_runtime_put(exynos->core);
+		exynos->cable_held = false;
+	}
+	if (!exynos->rpm_allowed) {
+		pm_runtime_allow(exynos->core);
+		exynos->rpm_allowed = true;
+	}
+	dev_dbg(exynos->dev, "USB cable %s\n", attached ? "attached" : "detached");
+}
+
+static int dwc3_exynos_cable_notify(struct notifier_block *nb,
+				    unsigned long event, void *ptr)
+{
+	struct dwc3_exynos *exynos = container_of(nb, struct dwc3_exynos,
+						  cable_nb);
+
+	/* freezable: a cable event during system suspend waits for the thaw */
+	mod_delayed_work(system_freezable_wq, &exynos->cable_work, 0);
+	return NOTIFY_DONE;
+}
+
+static int dwc3_exynos_cdp_notify(struct notifier_block *nb,
+				  unsigned long event, void *ptr)
+{
+	struct dwc3_exynos *exynos = container_of(nb, struct dwc3_exynos,
+						  cdp_nb);
+
+	mod_delayed_work(system_freezable_wq, &exynos->cable_work, 0);
+	return NOTIFY_DONE;
+}
+
+static void dwc3_exynos_cable_work(struct work_struct *work)
+{
+	struct dwc3_exynos *exynos = container_of(to_delayed_work(work),
+						  struct dwc3_exynos,
+						  cable_work);
+	struct device *dev = exynos->dev;
+	struct extcon_dev *edev;
+
+	if (exynos->edev) {
+		dwc3_exynos_cable_sync(exynos);
+		return;
+	}
+
+	if (!exynos->core) {
+		struct device *core = device_find_any_child(dev);
+
+		if (core && core->driver)
+			exynos->core = core;
+		else
+			put_device(core);
+	}
+	{
+		struct device_node *np = of_parse_phandle(dev->of_node,
+						DWC3_EXYNOS_CABLE_PROP, 0);
+
+		edev = np ? extcon_find_edev_by_node(np) : ERR_PTR(-ENODEV);
+		of_node_put(np);
+	}
+	if (exynos->core && !IS_ERR(edev)) {
+		exynos->cable_nb.notifier_call = dwc3_exynos_cable_notify;
+		exynos->cdp_nb.notifier_call = dwc3_exynos_cdp_notify;
+		if (devm_extcon_register_notifier(dev, edev, EXTCON_USB,
+						  &exynos->cable_nb) ||
+		    devm_extcon_register_notifier(dev, edev, EXTCON_CHG_USB_CDP,
+						  &exynos->cdp_nb)) {
+			dev_warn(dev, "can't watch the USB cable, core stays powered\n");
+			return;
+		}
+		exynos->edev = edev;
+		dev_info(dev, "core runtime PM follows the USB cable (%s)\n",
+			 extcon_get_edev_name(edev));
+		if (dwc3_exynos_cable_data(edev))
+			dwc3_exynos_cable_sync(exynos);
+		else
+			mod_delayed_work(system_freezable_wq,
+					 &exynos->cable_work,
+				msecs_to_jiffies(DWC3_EXYNOS_CABLE_GRACE_MS));
+		return;
+	}
+	if (!IS_ERR(edev) || PTR_ERR(edev) == -EPROBE_DEFER) {
+		if (++exynos->cable_tries < DWC3_EXYNOS_CABLE_TRIES) {
+			queue_delayed_work(system_freezable_wq,
+					   &exynos->cable_work,
+				msecs_to_jiffies(DWC3_EXYNOS_CABLE_RETRY_MS));
+			return;
+		}
+	}
+	dev_warn(dev, "no USB cable extcon (%ld), core stays powered\n",
+		 IS_ERR(edev) ? PTR_ERR(edev) : 0L);
+}
 
 static int dwc3_exynos_probe(struct platform_device *pdev)
 {
@@ -115,6 +266,12 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
 			dev_err(dev, "failed to add dwc3 core\n");
 			goto populate_err;
 		}
+		if (of_property_present(node, DWC3_EXYNOS_CABLE_PROP)) {
+			INIT_DELAYED_WORK(&exynos->cable_work,
+					  dwc3_exynos_cable_work);
+			queue_delayed_work(system_freezable_wq,
+					   &exynos->cable_work, 0);
+		}
 	} else {
 		dev_err(dev, "no device node, failed to add dwc3 core\n");
 		ret = -ENODEV;
@@ -142,6 +299,24 @@ static void dwc3_exynos_remove(struct platform_device *pdev)
 	struct dwc3_exynos	*exynos = platform_get_drvdata(pdev);
 	int i;
 
+	if (of_property_present(pdev->dev.of_node, DWC3_EXYNOS_CABLE_PROP)) {
+		if (exynos->edev) {
+			devm_extcon_unregister_notifier(&pdev->dev, exynos->edev,
+							EXTCON_USB,
+							&exynos->cable_nb);
+			devm_extcon_unregister_notifier(&pdev->dev, exynos->edev,
+							EXTCON_CHG_USB_CDP,
+							&exynos->cdp_nb);
+		}
+		cancel_delayed_work_sync(&exynos->cable_work);
+		if (exynos->core) {
+			if (exynos->rpm_allowed)
+				pm_runtime_forbid(exynos->core);
+			if (exynos->cable_held)
+				pm_runtime_put(exynos->core);
+			put_device(exynos->core);
+		}
+	}
 	of_platform_depopulate(&pdev->dev);
 
 	for (i = exynos->num_clks - 1; i >= 0; i--)
@@ -249,7 +424,7 @@ static int dwc3_exynos_suspend(struct device *dev)
 	return 0;
 }
 
-static int dwc3_exynos_resume(struct device *dev)
+static int dwc3_exynos_resume_hw(struct device *dev)
 {
 	struct dwc3_exynos *exynos = dev_get_drvdata(dev);
 	int i, ret;
@@ -278,6 +453,17 @@ static int dwc3_exynos_resume(struct device *dev)
 	}
 
 	return 0;
+}
+
+static int dwc3_exynos_resume(struct device *dev)
+{
+	struct dwc3_exynos *exynos = dev_get_drvdata(dev);
+	int ret = dwc3_exynos_resume_hw(dev);
+
+	/* the cable may have changed while asleep: re-read it after the thaw */
+	if (exynos->edev)
+		mod_delayed_work(system_freezable_wq, &exynos->cable_work, 0);
+	return ret;
 }
 
 static DEFINE_SIMPLE_DEV_PM_OPS(dwc3_exynos_dev_pm_ops,
