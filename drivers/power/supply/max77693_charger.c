@@ -745,8 +745,16 @@ static void max77693_charger_extcon_work(struct work_struct *work)
 	}
 
 	switch (connector) {
-	case EXTCON_CHG_USB_SDP:
 	case EXTCON_CHG_USB_CDP:
+		/* BC1.2 charging downstream port: data plus up to 1.5 A */
+		input_current = min(1500000, chg->fast_charge_current);
+		set_charging = true;
+		set_otg = false;
+
+		dev_info(chg->dev, "CDP charging. connector type: %d\n",
+			 connector);
+		break;
+	case EXTCON_CHG_USB_SDP:
 	case EXTCON_CHG_USB_SLOW:
 		input_current = 500000; /* 500 mA */
 		set_charging = true;
