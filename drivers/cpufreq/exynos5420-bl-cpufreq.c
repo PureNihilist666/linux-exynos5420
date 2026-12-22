@@ -41,6 +41,9 @@
  *			up_ms/min_residency_ms (a parallel switch takes ~2 ms)
  *   boost_a15_ms	how long that A15 floor holds; then the A7 floor applies
  *   boost_kick		write anything: boost as if an input event arrived
+ *   mif_floor		DRAM (DMC) minimum clock per CPU clock, from the vendor
+ *			table: A15 >= 1.6 GHz 732, >= 1.2 GHz 666, >= 1 GHz 532,
+ *			else 400 MHz; A7 >= 1 GHz 266 MHz, else none
  *   read-only: kfc_scale_pct, a15_min_khz (load time) and counters
  *
  * Built in, it takes over from cpufreq-dt on Exynos5420 boards whose CCI is
@@ -60,6 +63,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/pm_opp.h>
 #include <linux/platform_device.h>
 #include <linux/pm_qos.h>
@@ -80,6 +84,7 @@ struct bl_cluster {
 	bool have_table;
 	unsigned int nr;
 	unsigned int khz[BL_MAX_OPPS];	/* real kHz, ascending */
+	unsigned int cur_khz;		/* last rate set through bl_set_rate() */
 };
 
 static struct bl_cluster bl[2] = {
@@ -91,6 +96,22 @@ static struct cpufreq_frequency_table *bl_table;
 static struct cpufreq_policy *bl_policy;
 static struct freq_qos_request bl_min_req, bl_boost_req;
 static bool bl_min_req_added, bl_boost_req_added;
+
+/*
+ * DRAM (DMC) floor per CPU clock, from the vendor cpufreq tables
+ * (exynos5420_bus_table_CA15/CA7, rounded to the mainline DMC OPPs): the
+ * DMC governor follows bandwidth, but CPU work that waits on memory latency
+ * at a low bus load still needs a fast DRAM clock.
+ */
+static struct dev_pm_qos_request bl_mif_req;
+static struct device *bl_mif_dev;
+static unsigned int bl_mif_cl;		/* cluster of the last floor update */
+static bool mif_floor = true;
+static const struct { unsigned int cpu_khz, mif_khz; } bl_mif_a15[] = {
+	{ 1600000, 732000 }, { 1200000, 666000 }, { 1000000, 532000 }, { 0, 400000 },
+}, bl_mif_kfc[] = {
+	{ 1000000, 266000 }, { 0, 0 },
+};
 
 static DEFINE_MUTEX(bl_mutex);		/* rate changes + migrations */
 static struct delayed_work bl_work;
@@ -132,6 +153,8 @@ MODULE_PARM_DESC(boost_ms, "boost hold time after the last input event");
 module_param(boost_a15_khz, uint, 0644);
 MODULE_PARM_DESC(boost_a15_khz, "A15 floor (kHz) at the start of an interaction, 0 = off");
 module_param(boost_a15_ms, uint, 0644);
+module_param(mif_floor, bool, 0644);
+MODULE_PARM_DESC(mif_floor, "DRAM clock floor per CPU clock (vendor table), applied on the next rate change");
 MODULE_PARM_DESC(boost_a15_ms, "how long the A15 floor holds after the first input event");
 static int bl_kick_set(const char *val, const struct kernel_param *kp);
 static const struct kernel_param_ops bl_kick_ops = { .set = bl_kick_set };
@@ -153,14 +176,43 @@ static unsigned int bl_cluster_of(unsigned int idx)
 						    EXYNOS5420_CLUSTER_A15;
 }
 
+static void bl_mif_update(unsigned int cl, unsigned int khz)
+{
+	unsigned int i, mif = 0;
+
+	if (!bl_mif_dev)
+		return;
+	if (READ_ONCE(mif_floor)) {
+		if (cl == EXYNOS5420_CLUSTER_A15) {
+			for (i = 0; khz < bl_mif_a15[i].cpu_khz; i++)
+				;
+			mif = bl_mif_a15[i].mif_khz;
+		} else {
+			for (i = 0; khz < bl_mif_kfc[i].cpu_khz; i++)
+				;
+			mif = bl_mif_kfc[i].mif_khz;
+		}
+	}
+	dev_pm_qos_update_request(&bl_mif_req, mif);
+}
+
 /* bl_mutex held, CPUs on @cl */
 static int bl_set_rate(unsigned int cl, unsigned int khz)
 {
-	int ret = dev_pm_opp_set_rate(bl[cl].dev, khz * 1000UL);
+	int ret;
 
-	if (ret)
+	/* raise the DRAM floor before the CPU speeds up, lower it after */
+	if (khz > bl[cl].cur_khz || cl != bl_mif_cl)
+		bl_mif_update(cl, khz);
+	ret = dev_pm_opp_set_rate(bl[cl].dev, khz * 1000UL);
+	if (ret) {
 		pr_err("%s: %u kHz: %d\n", bl[cl].name, khz, ret);
-	return ret;
+		return ret;
+	}
+	bl_mif_update(cl, khz);
+	bl[cl].cur_khz = khz;
+	bl_mif_cl = cl;
+	return 0;
 }
 
 static unsigned int bl_a15_lo;	/* first listed A15 OPP index */
@@ -653,6 +705,18 @@ static int bl_probe(struct platform_device *pdev)
 		bl_boost_req_added = ret >= 0;
 		cpufreq_cpu_put(policy);
 	}
+	{
+		struct device_node *np = of_find_compatible_node(NULL, NULL,
+							 "samsung,exynos5422-dmc");
+		struct platform_device *mif = np ? of_find_device_by_node(np) : NULL;
+
+		of_node_put(np);
+		if (mif && dev_pm_qos_add_request(&mif->dev, &bl_mif_req,
+						  DEV_PM_QOS_MIN_FREQUENCY, 0) >= 0)
+			bl_mif_dev = &mif->dev;
+		else if (mif)
+			put_device(&mif->dev);
+	}
 	INIT_WORK(&bl_boost_work, bl_boost_fn);
 	INIT_DELAYED_WORK(&bl_unboost_work, bl_unboost_fn);
 	INIT_DELAYED_WORK(&bl_a15_end_work, bl_a15_end_fn);
@@ -690,6 +754,11 @@ static void bl_remove(struct platform_device *pdev)
 	if (bl_min_req_added)
 		freq_qos_remove_request(&bl_min_req);
 	bl_min_req_added = false;
+	if (bl_mif_dev) {
+		dev_pm_qos_remove_request(&bl_mif_req);
+		put_device(bl_mif_dev);
+		bl_mif_dev = NULL;
+	}
 	cpufreq_unregister_driver(&bl_driver);
 	unregister_pm_notifier(&bl_pm_nb);
 	kfree(bl_table);
