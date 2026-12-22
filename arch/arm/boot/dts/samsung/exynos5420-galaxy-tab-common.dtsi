@@ -1403,6 +1403,11 @@
 	vdd33-supply = <&ldo9_reg>;
 	vdd10-supply = <&ldo11_reg>;
 	/*
+	 * The MUIC's USB cable state gates the core's runtime PM: powered with
+	 * a data cable, suspended (PHY off, ~15 mA less) without one.
+	 */
+	samsung,usb-cable-extcon = <&muic>;
+	/*
 	 * Gating usbd300 in system suspend stalls the SoC, cable attached or
 	 * not (peripheral mode with a bound gadget; root cause still open).
 	 */
@@ -1446,8 +1451,14 @@
 		interrupts = <4 IRQ_TYPE_LEVEL_LOW>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&max77888_irq>;
+		/*
+		 * Cable plug/unplug (MUIC) and charger events wake the system,
+		 * as on the vendor kernel: the charger driver sets the input
+		 * limit for the new cable and USB comes up at once.
+		 */
+		wakeup-source;
 
-		muic {
+		muic: muic {
 			compatible = "maxim,max77693-muic";
 			maxim,safeout-for-usb;
 
