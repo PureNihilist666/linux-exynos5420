@@ -12,6 +12,7 @@ config EXYNOS5422_DMC
 	depends on ARCH_EXYNOS || (COMPILE_TEST && HAS_IOMEM)
 	select DDR
 	depends on DEVFREQ_GOV_SIMPLE_ONDEMAND
+	depends on DEVFREQ_GOV_STEPPED || !DEVFREQ_GOV_STEPPED
 	depends on (PM_DEVFREQ && PM_DEVFREQ_EVENT)
 	help
 	  This adds driver for Samsung Exynos5422 SoC DMC (Dynamic Memory

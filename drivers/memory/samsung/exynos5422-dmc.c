@@ -6,6 +6,7 @@
 
 #include <linux/cleanup.h>
 #include <linux/clk.h>
+#include <linux/debugfs.h>
 #include <linux/devfreq.h>
 #include <linux/devfreq-event.h>
 #include <linux/device.h>
@@ -154,6 +155,7 @@ struct exynos5_dmc {
 	struct device *dev;
 	struct devfreq *df;
 	struct devfreq_simple_ondemand_data gov_data;
+	struct dentry *dbg;
 	void __iomem *base_drexi0;
 	void __iomem *base_drexi1;
 	struct regmap *clk_regmap;
@@ -186,6 +188,10 @@ struct exynos5_dmc {
 	unsigned long total;
 	bool in_irq_mode;
 };
+
+static bool stepped = true;
+module_param(stepped, bool, 0444);
+MODULE_PARM_DESC(stepped, "use the stepped devfreq governor (else simple_ondemand)");
 
 #define TIMING_FIELD(t_name, t_bit_beg, t_bit_end) \
 	{ .name = t_name, .bit_beg = t_bit_beg, .bit_end = t_bit_end }
@@ -1518,9 +1524,28 @@ static int exynos5_dmc_probe(struct platform_device *pdev)
 		exynos5_dmc_df_profile.polling_ms = 100;
 	}
 
-	dmc->df = devm_devfreq_add_device(dev, &exynos5_dmc_df_profile,
-					  DEVFREQ_GOV_SIMPLE_ONDEMAND,
-					  &dmc->gov_data);
+	/*
+	 * Prefer the stepped governor: simple_ondemand jumps from any OPP
+	 * straight to the top one as soon as the load crosses upthreshold,
+	 * so steady streams such as display scanout plus GPU composition sit
+	 * at the top OPP at a third of its bandwidth.  The DMC load is
+	 * bandwidth-proportional: step up above 70 % (one OPP per sample),
+	 * down after 3 samples below what the next lower OPP would read,
+	 * straight to the lowest OPP the load fits (a CPU-driven floor that
+	 * goes away must not leave the DRAM clock walking down for seconds).
+	 * Latency-bound CPU work gets its floor from cpufreq instead.
+	 */
+	dmc->df = ERR_PTR(-ENODEV);
+	if (stepped)
+		dmc->df = devm_devfreq_add_device(dev, &exynos5_dmc_df_profile,
+						  DEVFREQ_GOV_STEPPED,
+						  &dmc->gov_data);
+	if (!IS_ERR(dmc->df) && devfreq_stepped_tune(dmc->df, 70, 5, 3, true))
+		dev_warn(dev, "stepped governor not tuned\n");
+	if (IS_ERR(dmc->df))
+		dmc->df = devm_devfreq_add_device(dev, &exynos5_dmc_df_profile,
+						  DEVFREQ_GOV_SIMPLE_ONDEMAND,
+						  &dmc->gov_data);
 
 	if (IS_ERR(dmc->df)) {
 		ret = PTR_ERR(dmc->df);
@@ -1529,6 +1554,14 @@ static int exynos5_dmc_probe(struct platform_device *pdev)
 
 	if (dmc->in_irq_mode)
 		exynos5_dmc_start_perf_events(dmc, PERF_COUNTER_START_VALUE);
+
+	/*
+	 * Tuning: the governor reads these on every evaluation.  Keep
+	 * downdifferential below upthreshold (the governor rejects it otherwise).
+	 */
+	dmc->dbg = debugfs_create_dir(dev_name(dev), NULL);
+	debugfs_create_u32("upthreshold", 0644, dmc->dbg, &dmc->gov_data.upthreshold);
+	debugfs_create_u32("downdifferential", 0644, dmc->dbg, &dmc->gov_data.downdifferential);
 
 	dev_info(dev, "DMC initialized, in irq mode: %d\n", dmc->in_irq_mode);
 
@@ -1558,6 +1591,7 @@ static void exynos5_dmc_remove(struct platform_device *pdev)
 {
 	struct exynos5_dmc *dmc = dev_get_drvdata(&pdev->dev);
 
+	debugfs_remove_recursive(dmc->dbg);
 	if (dmc->in_irq_mode)
 		exynos5_dmc_disable_perf_events(dmc);
 	else
