@@ -43,6 +43,7 @@ struct stepped_data {
 	unsigned long hispeed_freq;
 	unsigned int hispeed_load;
 	unsigned int fast_down;		/* step down to the lowest fitting OPP */
+	unsigned int margin;		/* down = load at the OPP below at its up - margin */
 	unsigned int below;		/* samples in a row below 'down' */
 };
 
@@ -64,6 +65,7 @@ static void stepped_set_defaults(struct devfreq *df, struct stepped_data *d,
 		}
 		d->lvl[i] = (struct stepped_level){ down, up, stay };
 	}
+	d->margin = margin;
 	d->hispeed_freq = 0;
 	d->hispeed_load = 95;
 }
@@ -109,6 +111,10 @@ EXPORT_SYMBOL_GPL(devfreq_stepped_tune);
  * @up:		step up when the load exceeds this (percent); its down threshold
  *		stays as it is
  *
+ * The next higher OPP's down threshold is derived from this up threshold
+ * again (the load this OPP would see at @up, less the margin), so stepping
+ * down into the held OPP still lands below its new up threshold.
+ *
  * A higher up threshold makes the governor hold an efficient OPP until the
  * load really needs the next one.  Call after devfreq_stepped_tune().
  */
@@ -127,6 +133,16 @@ int devfreq_stepped_set_up(struct devfreq *df, unsigned long freq,
 		for (i = 0; i < d->nr; i++) {
 			if (df->freq_table[i] == freq && up >= d->lvl[i].down) {
 				d->lvl[i].up = up;
+				if (i + 1 < d->nr && df->freq_table[i + 1]) {
+					unsigned int down;
+
+					down = div64_u64((u64)up * df->freq_table[i] +
+							 df->freq_table[i + 1] / 2,
+							 df->freq_table[i + 1]);
+					down = down > d->margin ? down - d->margin : 0;
+					if (down <= d->lvl[i + 1].up)
+						d->lvl[i + 1].down = down;
+				}
 				ret = 0;
 				break;
 			}
