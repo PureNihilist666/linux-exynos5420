@@ -90,6 +90,28 @@ glmark2 (flat-out load) can't separate them further. At 60 fps (vsync),
 (99 %) don't work with Panfrost's busy time, which includes gaps between jobs;
 the tuned table uses 90 %.
 
+With all six cores the default thresholds made a steady load bounce between
+neighbouring OPPs (420/480/543 MHz, or 543/600 MHz up to 750 times in ten
+minutes), with longer worst-case frames, and 420 MHz turned out to give the
+most frames per mA. The Exynos 5420 policy (``panfrost_compatible``) is now:
+step up above 90 % load, but at 420 and 480 MHz only above 97 %; step down
+after 4 samples (200 ms) below the lower OPP's level.
+
+Game-like load (``gpucheck`` paced at a fixed frame rate, CPU one frame
+ahead, every frame on time in all runs), battery current:
+
+=====================  =====================  ======================
+Load                   one-sample step-down   new policy
+=====================  =====================  ======================
+30 fps, mid            609 mA, 229 changes,   545-549 mA, 2-4 changes,
+                       worst frame 42.6 ms    steady 420, 37.7-39.7 ms
+30 fps, heavy          759 mA, 163 changes,   747 mA, 5 changes,
+                       worst frame 47.5 ms    36.6 ms
+=====================  =====================  ======================
+
+Skipping 266 MHz (same voltage as 350 MHz with the daily undervolt) saved
+nothing. Thresholds stay adjustable under ``/sys/class/devfreq/*.gpu/stepped/``.
+
 Testing tips
 ============
 
