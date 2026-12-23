@@ -557,11 +557,12 @@
 
 /*
  * dynamic-power-coefficient (uW/MHz/V^2) for the energy model used by
- * the thermal power allocator. Estimates, not measurements (no vendor
- * values for mainline units, no current sensing yet): ~1.6 W per A15 core
- * at 1.8 GHz/1.175 V, ~0.25 W per A7 core at 1.3 GHz/1.21 V, ~2 W for the
- * GPU (one core group, 4 of 6 cores) at 600 MHz/1.01 V. Only their ratio
- * matters much to the allocator; refine once the fuel gauge works.
+ * the thermal power allocator, measured on one SM-T700 as battery current
+ * over idle with every core of a cluster (or the GPU) busy at a pinned
+ * OPP, times the battery voltage (so PMIC losses are included, alike for
+ * all three): A15 450-530 (rising with temperature; 470 at 1.3 GHz/46 C),
+ * A7 ~100, GPU (all six cores) ~5500. The earlier estimates were A15 600,
+ * A7 130, GPU 3300: the GPU costs much more than assumed.
  */
 /*
  * 1.9 GHz, the SM-T700/T800 stock maximum, as a boost OPP: cpufreq only
@@ -625,36 +626,36 @@
 
 &cpu0 {
 	cpu-supply = <&buck2_reg>;
-	dynamic-power-coefficient = <600>;
+	dynamic-power-coefficient = <470>;
 };
 
 &cpu1 {
-	dynamic-power-coefficient = <600>;
+	dynamic-power-coefficient = <470>;
 };
 
 &cpu2 {
-	dynamic-power-coefficient = <600>;
+	dynamic-power-coefficient = <470>;
 };
 
 &cpu3 {
-	dynamic-power-coefficient = <600>;
+	dynamic-power-coefficient = <470>;
 };
 
 &cpu4 {
 	cpu-supply = <&buck6_reg>;
-	dynamic-power-coefficient = <130>;
+	dynamic-power-coefficient = <100>;
 };
 
 &cpu5 {
-	dynamic-power-coefficient = <130>;
+	dynamic-power-coefficient = <100>;
 };
 
 &cpu6 {
-	dynamic-power-coefficient = <130>;
+	dynamic-power-coefficient = <100>;
 };
 
 &cpu7 {
-	dynamic-power-coefficient = <130>;
+	dynamic-power-coefficient = <100>;
 };
 
 &gpu {
@@ -662,7 +663,7 @@
 	mali-supply = <&buck4_reg>;
 	/* GPU SRAM rail: not used by panfrost on T628; set by the ASV driver */
 	sram-supply = <&ldo27_reg>;
-	dynamic-power-coefficient = <3300>;
+	dynamic-power-coefficient = <5500>;
 };
 
 &hsi2c_7 {
