@@ -7,6 +7,7 @@
 #include <linux/devfreq.h>
 #include <linux/pm_qos.h>
 #include <linux/spinlock.h>
+#include <linux/workqueue.h>
 #include <linux/ktime.h>
 
 struct devfreq;
@@ -36,6 +37,7 @@ struct panfrost_devfreq {
 	/* DRAM floor (panfrost_compatible.mif_*) */
 	struct device *mif_dev;
 	struct dev_pm_qos_request mif_req;
+	struct work_struct mif_work;	/* applies mif_khz outside devfreq->lock */
 	unsigned int mif_khz;
 };
 

@@ -59,9 +59,26 @@ static void panfrost_devfreq_mif_update(struct panfrost_device *pfdev,
 		khz = pfdevfreq->mif_khz;	/* in between: keep (hysteresis) */
 
 	if (khz != pfdevfreq->mif_khz) {
-		dev_pm_qos_update_request(&pfdevfreq->mif_req, khz);
-		pfdevfreq->mif_khz = khz;
+		WRITE_ONCE(pfdevfreq->mif_khz, khz);
+		queue_work(system_wq, &pfdevfreq->mif_work);
 	}
+}
+
+/*
+ * The QoS update must not run under the GPU's devfreq->lock (target() is
+ * called with it held): dev_pm_qos_update_request() takes the global
+ * dev_pm_qos_mtx, and the thermal devfreq cooling device updates the GPU's
+ * own QoS request with dev_pm_qos_mtx held, whose notifier then takes
+ * devfreq->lock - an ABBA deadlock as soon as the power allocator throttles
+ * the GPU.  Apply the latest value from a work item instead.
+ */
+static void panfrost_devfreq_mif_work(struct work_struct *work)
+{
+	struct panfrost_devfreq *pfdevfreq =
+		container_of(work, struct panfrost_devfreq, mif_work);
+
+	dev_pm_qos_update_request(&pfdevfreq->mif_req,
+				  READ_ONCE(pfdevfreq->mif_khz));
 }
 
 static void panfrost_devfreq_mif_init(struct panfrost_device *pfdev)
@@ -84,8 +101,9 @@ static void panfrost_devfreq_mif_init(struct panfrost_device *pfdev)
 		put_device(&mif->dev);
 		return;
 	}
-	pfdevfreq->mif_dev = &mif->dev;
+	INIT_WORK(&pfdevfreq->mif_work, panfrost_devfreq_mif_work);
 	pfdevfreq->mif_khz = 0;
+	pfdevfreq->mif_dev = &mif->dev;
 }
 
 static int panfrost_devfreq_target(struct device *dev, unsigned long *freq,
@@ -322,6 +340,7 @@ void panfrost_devfreq_fini(struct panfrost_device *pfdev)
 		pfdevfreq->cooling = NULL;
 	}
 	if (pfdevfreq->mif_dev) {
+		cancel_work_sync(&pfdevfreq->mif_work);
 		dev_pm_qos_remove_request(&pfdevfreq->mif_req);
 		put_device(pfdevfreq->mif_dev);
 		pfdevfreq->mif_dev = NULL;
