@@ -26,8 +26,41 @@ Requirements and fixes
   VPLL's rate relocks the PLL under a running GPU, which corrupts its output
   (dark/grey bands on screen). A clock notifier now parks G3D on DPLL with a
   matching divider for the duration of the change, as the vendor driver does.
-- Only the first core group (4 of 6 cores) is used: MP6 is a 4+2 design with
-  non-coherent L2s, which Panfrost/Mesa don't split jobs across.
+- All six cores are used for fragment shading (see "Core groups" below).
+
+Core groups
+===========
+
+MP6 is two core groups, 4 + 2 shader cores, each with its own L2 cache; the
+L2s aren't coherent with each other. The tiler lives in group 0, so vertex,
+tiler and compute jobs must run there. Fragment jobs shade independent tiles
+and need no coherency between threads: like the vendor driver, Panfrost now
+powers both groups and gives fragment jobs (job slot 0) all six cores, while
+the other slots stay on group 0. Every job already cleans and invalidates
+the caches at its start and end, which covers the hand-off between groups.
+Upstream used group 0 only, because running *all* jobs on all cores broke
+rendering. Mesa exposes OpenGL ES 2.0 on the T628 (no SSBOs, image stores or
+atomics), so no fragment job can depend on cross-core coherency.
+``panfrost.all_core_groups=0`` restores the old behaviour (applied at the
+next GPU power-on).
+
+On one SM-T700, GPU pinned, results bit-identical in both modes:
+
+=============================  ===============  ===============
+Test                           group 0 (4)      both groups (6)
+=============================  ===============  ===============
+glmark2 subset, 1280x800       64               74-76
+glmark2 phong / jellyfish      88 / 46 fps      107-110 / 66-67
+gpucheck 256 px, frames/30 s   270              360
+battery mA per frame/s, avg    42               40
+same speed: 4 @ 600 MHz vs     11.5 fps,        11.9 fps,
+6 @ 420 MHz                    554 mA           462 mA
+=============================  ===============  ===============
+
+Texture-bound scenes are limited by memory bandwidth and don't gain.
+Panfrost's job watchdog is a fixed 500 ms: a single huge fragment job
+(gpucheck at 1024 px from a low devfreq step) can still exceed it; with four
+cores this happened even at 600 MHz.
 
 Frequencies and voltages
 ========================

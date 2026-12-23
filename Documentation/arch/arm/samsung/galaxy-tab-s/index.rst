@@ -63,7 +63,7 @@ Display                       works: S6E3HA1 panel, MIC, panel self refresh, bri
 Touchscreen                   works: Synaptics S5707 (RMI4), multi-touch, palm, DT2W
 Touch keys, buttons           works: Cypress touch keys + LED, gpio-keys
 Wi-Fi                         works: brcmfmac SDIO SDR104 (~150 Mbit/s), OOB IRQ, WoWLAN
-GPU                           works: Panfrost, OpenGL ES 2.0 (one core group of two)
+GPU                           works: Panfrost, OpenGL ES 2.0, all 6 cores (fragment)
 CPU DVFS                      works: A15 cluster 0.7-1.8 GHz (+boost), per-chip ASV voltages
 Bus DVFS                      works: MIF (DRAM) and INT devfreq with ASV voltages
 Thermal                       works: CPU/GPU throttling, power allocator (IPA)
