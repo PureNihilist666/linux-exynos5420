@@ -112,6 +112,32 @@ Load                   one-sample step-down   new policy
 Skipping 266 MHz (same voltage as 350 MHz with the daily undervolt) saved
 nothing. Thresholds stay adjustable under ``/sys/class/devfreq/*.gpu/stepped/``.
 
+DRAM floor
+==========
+
+The DRAM (DMC) governor follows bandwidth utilisation, which stays low under
+fragment shading, so DRAM idled at 200 MHz while the GPU clocked up to make
+up for the memory latency. Panfrost now holds a DRAM floor through a
+``DEV_PM_QOS_MIN_FREQUENCY`` request on the DMC: 400 MHz from GPU 350 MHz,
+800 MHz from 480 MHz, falling back to 400 only at 350 MHz (so the two don't
+chase each other), and none below 350 MHz or while the GPU is suspended.
+``panfrost.mif_floor=0`` turns it off (applied at the next GPU clock change).
+
+Paced load, screen off, two runs each, all frames on time:
+
+==================  ======================  ======================
+Load                no floor                floor
+==================  ======================  ======================
+30 fps, mid         499-564 mA, GPU 420-480  437-471 mA, GPU 350
+30 fps, heavy       730-759 mA, GPU 600      729-734 mA, GPU 543
+60 fps, light       408-413 mA (GPU 266, no floor either way)
+==================  ======================  ======================
+
+A fixed 800 MHz floor let the heavy load run at GPU 480 MHz (637 mA); with
+the GPU starting at 600 MHz it stops at 543 MHz, whose step-down threshold
+isn't reached. The screen-on case (the display already needs DRAM >= 266 MHz)
+isn't measured yet.
+
 Testing tips
 ============
 
