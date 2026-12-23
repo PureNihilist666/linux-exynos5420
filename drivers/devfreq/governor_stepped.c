@@ -102,6 +102,41 @@ int devfreq_stepped_tune(struct devfreq *df, unsigned int up,
 }
 EXPORT_SYMBOL_GPL(devfreq_stepped_tune);
 
+/**
+ * devfreq_stepped_set_up() - change the up threshold of one OPP
+ * @df:		devfreq device running the stepped governor
+ * @freq:	the OPP's frequency (exact)
+ * @up:		step up when the load exceeds this (percent); its down threshold
+ *		stays as it is
+ *
+ * A higher up threshold makes the governor hold an efficient OPP until the
+ * load really needs the next one.  Call after devfreq_stepped_tune().
+ */
+int devfreq_stepped_set_up(struct devfreq *df, unsigned long freq,
+			   unsigned int up)
+{
+	struct stepped_data *d;
+	unsigned int i;
+	int ret = -EINVAL;
+
+	if (!up || up > 100)
+		return -EINVAL;
+	mutex_lock(&df->lock);
+	d = df->governor_data;
+	if (d && df->governor && !strcmp(df->governor->name, DEVFREQ_GOV_STEPPED)) {
+		for (i = 0; i < d->nr; i++) {
+			if (df->freq_table[i] == freq && up >= d->lvl[i].down) {
+				d->lvl[i].up = up;
+				ret = 0;
+				break;
+			}
+		}
+	}
+	mutex_unlock(&df->lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(devfreq_stepped_set_up);
+
 /* index of the highest table entry <= freq (table is ascending) */
 static unsigned int stepped_index(struct devfreq *df, unsigned long freq)
 {

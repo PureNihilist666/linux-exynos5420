@@ -232,10 +232,17 @@ struct devfreq_freqs {
 #if IS_ENABLED(CONFIG_DEVFREQ_GOV_STEPPED)
 int devfreq_stepped_tune(struct devfreq *df, unsigned int up,
 			 unsigned int margin, unsigned int stay, bool fast_down);
+int devfreq_stepped_set_up(struct devfreq *df, unsigned long freq,
+			   unsigned int up);
 #else
 static inline int devfreq_stepped_tune(struct devfreq *df, unsigned int up,
 				       unsigned int margin, unsigned int stay,
 				       bool fast_down)
+{
+	return -ENODEV;
+}
+static inline int devfreq_stepped_set_up(struct devfreq *df,
+					 unsigned long freq, unsigned int up)
 {
 	return -ENODEV;
 }
