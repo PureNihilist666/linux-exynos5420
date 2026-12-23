@@ -83,6 +83,8 @@ struct panfrost_features {
 	u32 js_features[16];
 
 	u32 nr_core_groups;
+	/* shader cores of core group 0 (all cores on single-group GPUs) */
+	u64 core_group0_mask;
 	u32 thread_tls_alloc;
 
 	unsigned long hw_features[64 / BITS_PER_LONG];
@@ -130,6 +132,8 @@ struct panfrost_device_debugfs {
 };
 
 struct panfrost_device {
+	/* fragment jobs use both core groups (dual-group GPU, set at power-on) */
+	bool all_core_groups_on;
 	struct device *dev;
 	struct drm_device *ddev;
 	struct platform_device *pdev;

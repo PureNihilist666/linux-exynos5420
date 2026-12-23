@@ -132,11 +132,14 @@ static void panfrost_job_write_affinity(struct panfrost_device *pfdev,
 	u64 affinity;
 
 	/*
-	 * Use all cores for now.
-	 * Eventually we may need to support tiler only jobs and h/w with
-	 * multiple (2) coherent core groups
+	 * Fragment jobs (JS0) don't need coherency between threads and may
+	 * run on every powered core.  Vertex/tiler/compute jobs must stay in
+	 * core group 0, with the tiler.
 	 */
-	affinity = pfdev->features.shader_present;
+	if (js == 0 && pfdev->all_core_groups_on)
+		affinity = pfdev->features.shader_present;
+	else
+		affinity = pfdev->features.core_group0_mask;
 
 	job_write(pfdev, JS_AFFINITY_NEXT_LO(js), lower_32_bits(affinity));
 	job_write(pfdev, JS_AFFINITY_NEXT_HI(js), upper_32_bits(affinity));

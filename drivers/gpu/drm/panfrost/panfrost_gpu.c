@@ -19,6 +19,15 @@
 #include "panfrost_perfcnt.h"
 #include "panfrost_regs.h"
 
+/*
+ * Dual core group GPUs (Mali-T628): fragment jobs may use the cores of both
+ * groups, everything else stays in core group 0 (see
+ * panfrost_job_write_affinity()).  Read at each GPU power-on.
+ */
+static bool all_core_groups = true;
+module_param(all_core_groups, bool, 0644);
+MODULE_PARM_DESC(all_core_groups, "Run fragment jobs on both core groups of a dual core group GPU (default: true)");
+
 static irqreturn_t panfrost_gpu_irq_handler(int irq, void *data)
 {
 	struct panfrost_device *pfdev = data;
@@ -399,11 +408,13 @@ static u64 panfrost_get_core_mask(struct panfrost_device *pfdev)
 {
 	u64 core_mask;
 
-	if (pfdev->features.l2_present == 1)
+	if (pfdev->features.l2_present == 1) {
+		pfdev->features.core_group0_mask = pfdev->features.shader_present;
+		pfdev->all_core_groups_on = false;
 		return U64_MAX;
+	}
 
 	/*
-	 * Only support one core group now.
 	 * ~(l2_present - 1) unsets all bits in l2_present except
 	 * the bottom bit. (l2_present - 2) has all the bits in
 	 * the first core group set. AND them together to generate
@@ -411,6 +422,20 @@ static u64 panfrost_get_core_mask(struct panfrost_device *pfdev)
 	 */
 	core_mask = ~(pfdev->features.l2_present - 1) &
 		     (pfdev->features.l2_present - 2);
+	pfdev->features.core_group0_mask = pfdev->features.shader_present & core_mask;
+
+	if (all_core_groups) {
+		if (!pfdev->all_core_groups_on)
+			dev_info(pfdev->dev, "fragment jobs on all %lu cores, vertex/tiler/compute on core group 0 (%lu)\n",
+				 hweight64(pfdev->features.shader_present),
+				 hweight64(pfdev->features.core_group0_mask));
+		pfdev->all_core_groups_on = true;
+		return U64_MAX;
+	}
+
+	if (pfdev->all_core_groups_on)
+		dev_info(pfdev->dev, "using core group 0 only\n");
+	pfdev->all_core_groups_on = false;
 	dev_info_once(pfdev->dev, "using only 1st core group (%lu cores from %lu)\n",
 		      hweight64(core_mask),
 		      hweight64(pfdev->features.shader_present));
