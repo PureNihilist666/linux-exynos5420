@@ -3331,10 +3331,18 @@ brcmf_cfg80211_set_power_mgmt(struct wiphy *wiphy, struct net_device *ndev,
 			bphy_err(drvr, "error (%d)\n", err);
 	}
 
-	err = brcmf_fil_iovar_int_set(ifp, "pm2_sleep_ret",
+	/*
+	 * cfg80211 passes -1 when user space set no timeout.  Clamped as an
+	 * unsigned value that became the 2 s maximum: the firmware then stays
+	 * awake for 2 s after every received frame and, with the broadcasts of
+	 * a normal network, never sleeps.  Keep the firmware default instead.
+	 */
+	if (timeout >= 0) {
+		err = brcmf_fil_iovar_int_set(ifp, "pm2_sleep_ret",
 				min_t(u32, timeout, BRCMF_PS_MAX_TIMEOUT_MS));
-	if (err)
-		bphy_err(drvr, "Unable to set pm timeout, (%d)\n", err);
+		if (err)
+			bphy_err(drvr, "Unable to set pm timeout, (%d)\n", err);
+	}
 
 done:
 	brcmf_dbg(TRACE, "Exit\n");
