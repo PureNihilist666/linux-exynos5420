@@ -111,6 +111,9 @@ Load                   one-sample step-down   new policy
 
 Skipping 266 MHz (same voltage as 350 MHz with the daily undervolt) saved
 nothing. Thresholds stay adjustable under ``/sys/class/devfreq/*.gpu/stepped/``.
+Raising an OPP's up threshold also re-derives the step-down threshold of the
+OPP above it (543 MHz: 81 % instead of 75 %), so a heavy load settles on the
+held 480 MHz instead of stopping at 543 MHz (same battery current).
 
 DRAM floor
 ==========
@@ -135,8 +138,18 @@ Load                no floor                floor
 
 A fixed 800 MHz floor let the heavy load run at GPU 480 MHz (637 mA); with
 the GPU starting at 600 MHz it stops at 543 MHz, whose step-down threshold
-isn't reached. The screen-on case (the display already needs DRAM >= 266 MHz)
-isn't measured yet.
+isn't reached. With the screen on the floor helps as much: 656 mA without,
+557-605 mA with it (GPU 420 -> 350 MHz).
+
+Other measurements
+==================
+
+- Runtime-PM autosuspend delay (default 50 ms): 20, 50, 100 and 200 ms gave
+  the same current at 10 and 30 fps (within +-7 mA). Left at 50 ms.
+- CPU-heavy frames (many draw calls) on the daily A7 profile keep the frame
+  rate, but the worst frame-to-frame interval is 46 ms at 30 fps against
+  34 ms on the A15s, for 34 mA (10 %) less. That trade-off belongs to a game
+  mode in the user-space power policy, not to a kernel default.
 
 Testing tips
 ============

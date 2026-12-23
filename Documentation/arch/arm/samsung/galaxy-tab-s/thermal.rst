@@ -18,8 +18,10 @@ Board DT now has:
 - polling every 1000 ms, so a throttle is released when the temperature
   falls (with IRQ-only updates it stayed clipped);
 - the power allocator (IPA) as default governor with an energy model for the
-  A15s and the GPU. Coefficients are estimates (A15 600, A7 130, GPU 3300
-  uW/MHz/V^2), sustainable power 4000 mW, GPU weight 3:1 over the CPU.
+  A15s and the GPU. Coefficients are measured (battery current over idle at
+  pinned OPPs, all cores busy): A15 470, A7 100, GPU 5500 uW/MHz/V^2 (the
+  first estimates were 600/130/3300, the GPU with one core group).
+  Sustainable power 4000 mW, GPU weight 3:1 over the CPU.
 
 Results under combined CPU + GPU load (300 s, last 200 s averaged):
 
@@ -35,3 +37,10 @@ With equal weights the GPU starves (its request is power x load at the current
 OPP, which stays small at 177 MHz). This fanless body sustains roughly
 1.2 GHz on all four A15s under long combined load; extra thermal pads between
 the shields and the back cover are known to help by 12-17 C.
+
+With the measured coefficients and all six GPU cores (b181, tablet flat on a
+table, air-conditioned room), 8 minutes of four A15 threads plus the GPU flat
+out peaked at 74 C (GPU weight 3:1: CPU average 1753 MHz, GPU 516 MHz) and
+81 C (weight 1:1: 1734 / 553 MHz). Neither reached the 90 C control point,
+so the weights couldn't be compared yet; that takes a 25-30 minute soak.
+The earlier table above was measured in a warmer room.
