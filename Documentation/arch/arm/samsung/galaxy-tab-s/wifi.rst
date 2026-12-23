@@ -70,8 +70,37 @@ Quirks
 - The firmware's own roaming trigger is around -75 dBm, so the tablet stays
   on a far access point. ``wpa_supplicant`` background scanning
   (``bgscan="simple:30:-65:300"``) fixes that.
-- ``power_save`` is on by default when associated (PM2): gateway ping ~43 ms
-  instead of ~8 ms; bulk throughput is unaffected.
+- ``power_save`` is on by default when associated (PM2, ``PM_FAST``): the
+  first packet after a quiet spell costs ~10 ms (gateway ping 14-23 instead
+  of ~9 ms); ongoing traffic keeps the radio awake, so bulk throughput is
+  unaffected.
+
+Associated idle power
+=====================
+
+Upstream ``brcmfmac`` set ``pm2_sleep_ret`` (how long the firmware stays awake
+after the last frame in PM2) to its 2 s maximum whenever user space hadn't set
+a power-save timeout, which is always: cfg80211 passes -1. With the
+broadcasts of an ordinary home network the radio then never slept. The driver
+now leaves the firmware default (200 ms) in that case.
+
+Screen-off awake idle on one SM-T700, 5 GHz, -39 dBm, DTIM 1 (Wi-Fi down:
+66-68 mA):
+
+===================================  ==========  ===================
+Firmware power-save setting          Battery     First-packet ping
+===================================  ==========  ===================
+PM2, pm2_sleep_ret 2 s (before)      161-246 mA  ~9 ms
+PM2, firmware default 200 ms (now)   68-84 mA    14-23 ms
+PM_MAX (PM1)                         70 mA       65-100 ms
+PM_MAX + bcn_li_dtim 3               69 mA       65 ms
+===================================  ==========  ===================
+
+The vendor driver switches to ``PM_MAX`` with ``bcn_li_dtim 3`` and a
+unicast-only packet filter when the screen is off. That would save only
+another ~5-10 mA here and makes every exchange wait for a beacon; it needs a
+screen-state hint from user space (an Android power HAL), which mainline
+``brcmfmac`` doesn't take.
 
 Suspend and WoWLAN
 ==================
