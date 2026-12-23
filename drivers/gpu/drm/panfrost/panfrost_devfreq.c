@@ -223,6 +223,21 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 	}
 	pfdevfreq->devfreq = devfreq;
 
+	if (pfdev->comp->stepped_up &&
+	    !devfreq_stepped_tune(devfreq, pfdev->comp->stepped_up, 5,
+				  pfdev->comp->stepped_stay, false)) {
+		unsigned int i;
+
+		for (i = 0; i < devfreq->max_state; i++) {
+			unsigned long f = devfreq->freq_table[i];
+
+			if (f >= pfdev->comp->stepped_hold_min &&
+			    f <= pfdev->comp->stepped_hold_max)
+				devfreq_stepped_set_up(devfreq, f,
+						       pfdev->comp->stepped_hold_up);
+		}
+	}
+
 	cooling = devfreq_cooling_em_register(devfreq, NULL);
 	if (IS_ERR(cooling))
 		DRM_DEV_INFO(dev, "Failed to register cooling device\n");

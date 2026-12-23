@@ -868,6 +868,19 @@ static const struct panfrost_compatible exynos5420_data = {
 	.num_pm_domains = 1,
 	.pm_features = BIT(GPU_PM_RT) | BIT(GPU_PM_RT_UNPREPARE),
 	.devfreq_governor = DEVFREQ_GOV_STEPPED,
+	/*
+	 * Measured on a T628 MP6 (Galaxy Tab S, battery current at a fixed
+	 * frame rate): 420 MHz gives the most frames per mA, and the default
+	 * one-sample step-down made a steady load bounce between neighbouring
+	 * OPPs (420/480/543, 543/600) with longer worst-case frames.  Hold
+	 * 420 and 480 MHz until the load is 97 %, step down after 4 samples
+	 * (200 ms) below the lower OPP's level.
+	 */
+	.stepped_up = 90,
+	.stepped_stay = 4,
+	.stepped_hold_up = 97,
+	.stepped_hold_min = 420000000,
+	.stepped_hold_max = 480000000,
 };
 
 static const struct panfrost_compatible allwinner_h616_data = {

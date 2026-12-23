@@ -118,6 +118,19 @@ struct panfrost_compatible {
 
 	/* devfreq governor to start with; NULL = simple_ondemand */
 	const char *devfreq_governor;
+
+	/*
+	 * Stepped governor policy (devfreq_governor = DEVFREQ_GOV_STEPPED):
+	 * step up above stepped_up percent load, down after stepped_stay
+	 * samples below the lower OPP's level; the OPPs from stepped_hold_min
+	 * to stepped_hold_max (Hz) only step up above stepped_hold_up.
+	 * stepped_up = 0 keeps the governor's defaults.
+	 */
+	u8 stepped_up;
+	u8 stepped_stay;
+	u8 stepped_hold_up;
+	unsigned long stepped_hold_min;
+	unsigned long stepped_hold_max;
 };
 
 /**
