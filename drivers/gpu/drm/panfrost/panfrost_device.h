@@ -131,6 +131,19 @@ struct panfrost_compatible {
 	u8 stepped_hold_up;
 	unsigned long stepped_hold_min;
 	unsigned long stepped_hold_max;
+
+	/*
+	 * DRAM floor while the GPU runs (see panfrost_devfreq_mif_update()):
+	 * a DEV_PM_QOS_MIN_FREQUENCY request on the first device compatible
+	 * with mif_compatible.  At GPU >= mif_gpu_hi the floor is mif_khz_hi;
+	 * it falls back to mif_khz_lo only at GPU <= mif_gpu_lo (hysteresis),
+	 * and to none below mif_gpu_lo or while the GPU is suspended.
+	 */
+	const char *mif_compatible;
+	unsigned long mif_gpu_lo;
+	unsigned long mif_gpu_hi;
+	unsigned int mif_khz_lo;
+	unsigned int mif_khz_hi;
 };
 
 /**

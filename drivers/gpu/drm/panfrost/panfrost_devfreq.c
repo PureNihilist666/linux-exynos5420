@@ -4,7 +4,10 @@
 #include <linux/clk.h>
 #include <linux/devfreq.h>
 #include <linux/devfreq_cooling.h>
+#include <linux/module.h>
 #include <linux/nvmem-consumer.h>
+#include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 
@@ -26,6 +29,65 @@ static void panfrost_devfreq_update_utilization(struct panfrost_devfreq *pfdevfr
 	pfdevfreq->time_last_update = now;
 }
 
+static bool mif_floor = true;
+module_param(mif_floor, bool, 0644);
+MODULE_PARM_DESC(mif_floor, "Hold a DRAM clock floor while the GPU runs at its higher OPPs (applied at the next GPU clock change)");
+
+/*
+ * The DRAM governor follows bandwidth utilisation, which stays low under
+ * fragment shading, so DRAM idles at its lowest clock while the GPU clocks
+ * up to make up for the memory latency.  A floor tied to the GPU clock lets
+ * the GPU run a step lower at the same frame rate, which costs less.
+ * @freq: GPU clock in Hz, 0 = GPU suspended
+ */
+static void panfrost_devfreq_mif_update(struct panfrost_device *pfdev,
+					unsigned long freq)
+{
+	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
+	const struct panfrost_compatible *c = pfdev->comp;
+	unsigned int khz;
+
+	if (!pfdevfreq->mif_dev)
+		return;
+	if (!READ_ONCE(mif_floor) || freq < c->mif_gpu_lo)
+		khz = 0;
+	else if (freq >= c->mif_gpu_hi)
+		khz = c->mif_khz_hi;
+	else if (freq <= c->mif_gpu_lo || !pfdevfreq->mif_khz)
+		khz = c->mif_khz_lo;
+	else
+		khz = pfdevfreq->mif_khz;	/* in between: keep (hysteresis) */
+
+	if (khz != pfdevfreq->mif_khz) {
+		dev_pm_qos_update_request(&pfdevfreq->mif_req, khz);
+		pfdevfreq->mif_khz = khz;
+	}
+}
+
+static void panfrost_devfreq_mif_init(struct panfrost_device *pfdev)
+{
+	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
+	struct platform_device *mif;
+	struct device_node *np;
+
+	if (!pfdev->comp->mif_compatible)
+		return;
+	np = of_find_compatible_node(NULL, NULL, pfdev->comp->mif_compatible);
+	if (!np)
+		return;
+	mif = of_find_device_by_node(np);
+	of_node_put(np);
+	if (!mif)
+		return;
+	if (dev_pm_qos_add_request(&mif->dev, &pfdevfreq->mif_req,
+				   DEV_PM_QOS_MIN_FREQUENCY, 0) < 0) {
+		put_device(&mif->dev);
+		return;
+	}
+	pfdevfreq->mif_dev = &mif->dev;
+	pfdevfreq->mif_khz = 0;
+}
+
 static int panfrost_devfreq_target(struct device *dev, unsigned long *freq,
 				   u32 flags)
 {
@@ -39,8 +101,10 @@ static int panfrost_devfreq_target(struct device *dev, unsigned long *freq,
 	dev_pm_opp_put(opp);
 
 	err = dev_pm_opp_set_rate(dev, *freq);
-	if (!err)
+	if (!err) {
 		pfdev->pfdevfreq.current_frequency = *freq;
+		panfrost_devfreq_mif_update(pfdev, *freq);
+	}
 
 	return err;
 }
@@ -238,6 +302,8 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 		}
 	}
 
+	panfrost_devfreq_mif_init(pfdev);
+
 	cooling = devfreq_cooling_em_register(devfreq, NULL);
 	if (IS_ERR(cooling))
 		DRM_DEV_INFO(dev, "Failed to register cooling device\n");
@@ -255,6 +321,11 @@ void panfrost_devfreq_fini(struct panfrost_device *pfdev)
 		devfreq_cooling_unregister(pfdevfreq->cooling);
 		pfdevfreq->cooling = NULL;
 	}
+	if (pfdevfreq->mif_dev) {
+		dev_pm_qos_remove_request(&pfdevfreq->mif_req);
+		put_device(pfdevfreq->mif_dev);
+		pfdevfreq->mif_dev = NULL;
+	}
 }
 
 void panfrost_devfreq_resume(struct panfrost_device *pfdev)
@@ -267,6 +338,7 @@ void panfrost_devfreq_resume(struct panfrost_device *pfdev)
 	panfrost_devfreq_reset(pfdevfreq);
 
 	devfreq_resume_device(pfdevfreq->devfreq);
+	panfrost_devfreq_mif_update(pfdev, pfdevfreq->current_frequency);
 }
 
 void panfrost_devfreq_suspend(struct panfrost_device *pfdev)
@@ -277,6 +349,7 @@ void panfrost_devfreq_suspend(struct panfrost_device *pfdev)
 		return;
 
 	devfreq_suspend_device(pfdevfreq->devfreq);
+	panfrost_devfreq_mif_update(pfdev, 0);	/* an idle GPU holds no DRAM floor */
 }
 
 void panfrost_devfreq_record_busy(struct panfrost_devfreq *pfdevfreq)

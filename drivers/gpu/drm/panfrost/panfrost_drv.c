@@ -881,6 +881,17 @@ static const struct panfrost_compatible exynos5420_data = {
 	.stepped_hold_up = 97,
 	.stepped_hold_min = 420000000,
 	.stepped_hold_max = 480000000,
+	/*
+	 * DRAM floor: at a fixed frame rate a floor let the GPU run a step
+	 * lower and cut the battery current by ~15 % (DRAM otherwise idled
+	 * at 200 MHz).  400 MHz from GPU 350 MHz, 800 MHz from 480 MHz; the
+	 * high floor holds down to 420 MHz so the two don't chase each other.
+	 */
+	.mif_compatible = "samsung,exynos5422-dmc",
+	.mif_gpu_lo = 350000000,
+	.mif_gpu_hi = 480000000,
+	.mif_khz_lo = 400000,
+	.mif_khz_hi = 800000,
 };
 
 static const struct panfrost_compatible allwinner_h616_data = {

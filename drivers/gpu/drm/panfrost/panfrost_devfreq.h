@@ -5,6 +5,7 @@
 #define __PANFROST_DEVFREQ_H__
 
 #include <linux/devfreq.h>
+#include <linux/pm_qos.h>
 #include <linux/spinlock.h>
 #include <linux/ktime.h>
 
@@ -31,6 +32,11 @@ struct panfrost_devfreq {
 	 * because these can be updated concurrently between multiple jobs.
 	 */
 	spinlock_t lock;
+
+	/* DRAM floor (panfrost_compatible.mif_*) */
+	struct device *mif_dev;
+	struct dev_pm_qos_request mif_req;
+	unsigned int mif_khz;
 };
 
 int panfrost_devfreq_init(struct panfrost_device *pfdev);
