@@ -44,7 +44,16 @@ boot.img
   ``ARM_ATAG_DTB_COMPAT`` and append ``exynos5420-klimt-wifi.dtb`` to the
   zImage.
 - The boot.img must fit the 8 MiB BOOT partition. A trimmed kernel (XZ) is
-  ~4.7 MB; an Android ramdisk adds 1.5-2.5 MB.
+  ~4.7 MB; an Android ramdisk adds 1.5-2.5 MB. XZ is also the smallest
+  choice: the same image is ~5.8 MB with ZSTD, ~7.0 MB with gzip and
+  ~8.1 MB with LZ4.
+- Kernel configuration: ``exynos5_defconfig`` plus the board fragment::
+
+    make ARCH=arm LLVM=1 exynos5_defconfig galaxy-tab-s.config
+
+  ``galaxy-tab-s-dev.config`` on top adds the development extras (test
+  command line, sec_log console, suspend debugging, USB networking for a
+  built-in test initramfs). Keep it out of release builds.
 - SBOOT needs a TLB flush + ISB after loading TTBR0 in the decompressor
   (``__common_mmu_cache_on`` in ``arch/arm/boot/compressed/head.S``), the
   same hack as on the Exynos 4412 i9300. Without it the kernel never starts.
