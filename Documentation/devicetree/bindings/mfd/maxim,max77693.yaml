@@ -30,6 +30,8 @@ properties:
   reg:
     maxItems: 1
 
+  wakeup-source: true
+
   charger:
     $ref: /schemas/power/supply/maxim,max77693.yaml
 
