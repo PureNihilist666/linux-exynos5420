@@ -46,6 +46,11 @@
  *			else 400 MHz; A7 >= 1 GHz 266 MHz, else none
  *   read-only: kfc_scale_pct, a15_min_khz (load time) and counters
  *
+ * The energy model (for the thermal power allocator) follows the table: each
+ * entry gets the power of its own cluster's OPP (that CPU node's
+ * dynamic-power-coefficient and the OPP voltage), rebuilt whenever an OPP
+ * voltage changes (ASV, undervolt offsets).
+ *
  * Built in, it takes over from cpufreq-dt on Exynos5420 boards whose CCI is
  * disabled in the device tree (cpufreq-dt-platdev skips them).
  */
@@ -56,6 +61,7 @@
 #include <linux/cpu.h>
 #include <linux/cpufreq.h>
 #include <linux/cpumask.h>
+#include <linux/energy_model.h>
 #include <linux/err.h>
 #include <linux/input.h>
 #include <linux/jiffies.h>
@@ -370,6 +376,128 @@ static void bl_exit(struct cpufreq_policy *policy)
 	bl_policy = NULL;
 }
 
+/*
+ * Energy model over the whole table: the A7 entries at their listed
+ * (scaled) frequency with the A7 power, the A15 entries with the A15 power,
+ * per CPU, in uW.  The cpufreq cooling device needs one EM state per table
+ * entry to act as a power actor for the thermal power allocator.
+ */
+static int bl_em_power(struct device *dev, unsigned long *uw,
+		       unsigned long *khz)
+{
+	unsigned int i;
+
+	for (i = 0; bl_table[i].frequency != CPUFREQ_TABLE_END; i++) {
+		unsigned int dd = bl_table[i].driver_data;
+		unsigned long real = BL_KHZ(dd);
+		int ret;
+
+		if (bl_table[i].frequency < *khz)
+			continue;
+		ret = dev_pm_opp_calc_power(bl[dd & BL_KFC ? EXYNOS5420_CLUSTER_KFC :
+					       EXYNOS5420_CLUSTER_A15].dev, uw, &real);
+		if (ret)
+			return ret;
+		*khz = bl_table[i].frequency;
+		return 0;
+	}
+	return -EINVAL;
+}
+
+/*
+ * The EM marks OPPs that cost as much per cycle as a faster one (same
+ * voltage) inefficient, in its table and the cpufreq one, at registration
+ * and at every update; schedutil would then skip them.  The profiles were
+ * tuned on every OPP: keep the cpufreq table as it is.
+ */
+static void bl_clear_inefficient(struct cpufreq_policy *policy)
+{
+	struct cpufreq_frequency_table *pos;
+
+	cpufreq_for_each_entry(pos, policy->freq_table)
+		pos->flags &= ~CPUFREQ_INEFFICIENT_FREQ;
+	policy->efficiencies_available = false;
+}
+
+static void bl_register_em(struct cpufreq_policy *policy)
+{
+	struct em_data_callback cb = EM_DATA_CB(bl_em_power);
+
+	if (em_dev_register_perf_domain(get_cpu_device(policy->cpu),
+					cpufreq_table_count_valid_entries(policy),
+					&cb, policy->related_cpus, true))
+		return;
+	bl_clear_inefficient(policy);
+}
+
+/*
+ * OPP voltage changes (ASV at boot, undervolt offsets at runtime) change the
+ * power of the A15 or A7 entries: recompute them all with bl_em_power().
+ * The generic em_dev_update_chip_binning() can't: it would use cpu0's A15
+ * OPPs at the listed frequency of the A7 entries too.
+ */
+static struct work_struct bl_em_work;
+static struct notifier_block bl_opp_nb[2];
+static bool bl_opp_nb_added[2];
+
+static void bl_em_update_fn(struct work_struct *work)
+{
+	struct device *dev = bl[EXYNOS5420_CLUSTER_A15].dev;
+	struct em_perf_domain *pd = em_pd_get(dev);
+	struct cpufreq_policy *policy;
+	struct em_perf_table *t;
+	int i, ret = 0;
+
+	if (!pd || !bl_table)
+		return;
+	t = em_table_alloc(pd);
+	if (!t)
+		return;
+	rcu_read_lock();
+	memcpy(t->state, em_perf_state_from_pd(pd),
+	       sizeof(*t->state) * pd->nr_perf_states);
+	rcu_read_unlock();
+	for (i = 0; i < pd->nr_perf_states && !ret; i++) {
+		unsigned long khz = t->state[i].frequency;
+
+		ret = bl_em_power(dev, &t->state[i].power, &khz);
+	}
+	if (!ret)
+		ret = em_dev_compute_costs(dev, t->state, pd->nr_perf_states);
+	if (!ret)
+		ret = em_dev_update_perf_domain(dev, t);
+	em_table_free(t);
+	if (ret) {
+		pr_warn("energy model update failed: %d\n", ret);
+		return;
+	}
+	policy = cpufreq_cpu_get(0);
+	if (policy) {
+		bl_clear_inefficient(policy);
+		cpufreq_cpu_put(policy);
+	}
+}
+
+static int bl_opp_notify(struct notifier_block *nb, unsigned long event,
+			 void *data)
+{
+	if (event == OPP_EVENT_ADJUST_VOLTAGE)
+		schedule_work(&bl_em_work);
+	return NOTIFY_OK;
+}
+
+static void bl_opp_nb_remove(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < 2; i++)
+		if (bl_opp_nb_added[i])
+			dev_pm_opp_unregister_notifier(bl[i].dev, &bl_opp_nb[i]);
+	bl_opp_nb_added[0] = bl_opp_nb_added[1] = false;
+	if (bl_em_work.func)
+		cancel_work_sync(&bl_em_work);
+}
+
 static struct cpufreq_driver bl_driver = {
 	.name		= "exynos5420-bl",
 	.flags		= CPUFREQ_NEED_INITIAL_FREQ_CHECK |
@@ -379,6 +507,7 @@ static struct cpufreq_driver bl_driver = {
 	.get		= bl_get,
 	.init		= bl_init,
 	.exit		= bl_exit,
+	.register_em	= bl_register_em,
 };
 
 static int bl_enable_set(const char *val, const struct kernel_param *kp)
@@ -685,6 +814,11 @@ static int bl_probe(struct platform_device *pdev)
 	bl_table[n].frequency = CPUFREQ_TABLE_END;
 
 	INIT_DELAYED_WORK(&bl_work, bl_work_fn);
+	INIT_WORK(&bl_em_work, bl_em_update_fn);
+	for (i = 0; i < 2; i++) {
+		bl_opp_nb[i].notifier_call = bl_opp_notify;
+		bl_opp_nb_added[i] = !dev_pm_opp_register_notifier(bl[i].dev, &bl_opp_nb[i]);
+	}
 	bl_last_switch = jiffies;
 	ret = register_pm_notifier(&bl_pm_nb);
 	if (ret)
@@ -732,6 +866,7 @@ static int bl_probe(struct platform_device *pdev)
 	return 0;
 
 put:
+	bl_opp_nb_remove();
 	kfree(bl_table);
 	bl_table = NULL;
 	bl_put_cluster(kfc, &bl_cpus[1]);
@@ -761,6 +896,7 @@ static void bl_remove(struct platform_device *pdev)
 	}
 	cpufreq_unregister_driver(&bl_driver);
 	unregister_pm_notifier(&bl_pm_nb);
+	bl_opp_nb_remove();
 	kfree(bl_table);
 	bl_put_cluster(&bl[EXYNOS5420_CLUSTER_KFC], &bl_cpus[1]);
 	bl_put_cluster(&bl[EXYNOS5420_CLUSTER_A15], &bl_cpus[0]);
