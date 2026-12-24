@@ -60,6 +60,7 @@
 #define SRC_TOP4		0x10210
 #define SRC_TOP5		0x10214
 #define SRC_TOP6		0x10218
+#define MUX_STAT_OFFSET		0x200	/* SRC_TOPn -> MUX_STAT_TOPn */
 #define SRC_TOP7		0x1021c
 #define SRC_TOP8		0x10220 /* 5800 specific */
 #define SRC_TOP9		0x10224 /* 5800 specific */
@@ -1765,10 +1766,31 @@ static int exynos5x_secure_sleep_suspend(void *data)
 {
 	static const u32 pll_con0[] = { EPLL_CON0, RPLL_CON0, VPLL_CON0 };
 	void __iomem *base = exynos5x_sleep_base;
-	int i;
+	int i, n;
 
+	/*
+	 * The TOP muxes are glitch-free: one only completes a switch while
+	 * its current input runs.  VPLL is stopped whenever the G3D domain is
+	 * off, and mout_sclk_vpll left half-switched keeps the G3D TOP clock
+	 * dead, which hangs the firmware sleep.  Restart any stopped PLL first
+	 * (lock bit 29; timekeeping is suspended: bounded busy loops), and let
+	 * the muxes settle (status 4 = changing) before stopping them.
+	 */
+	for (i = 0; i < ARRAY_SIZE(pll_con0); i++) {
+		u32 con = readl(base + pll_con0[i]);
+
+		if (con & BIT(31))
+			continue;
+		writel(con | BIT(31), base + pll_con0[i]);
+		for (n = 0; n < 100000 &&
+		     !(readl(base + pll_con0[i]) & BIT(29)); n++)
+			cpu_relax();
+	}
 	writel(readl(base + SRC_TOP6) & ~(BIT(4) | BIT(16) | BIT(20)),
 	       base + SRC_TOP6);
+	for (n = 0; n < 100000 && (readl(base + SRC_TOP6 + MUX_STAT_OFFSET) &
+				   (BIT(6) | BIT(18) | BIT(22))); n++)
+		cpu_relax();
 	for (i = 0; i < ARRAY_SIZE(pll_con0); i++)
 		writel(readl(base + pll_con0[i]) & ~BIT(31), base + pll_con0[i]);
 
