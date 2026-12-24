@@ -44,7 +44,12 @@
  *   mif_floor		DRAM (DMC) minimum clock per CPU clock, from the vendor
  *			table: A15 >= 1.6 GHz 732, >= 1.2 GHz 666, >= 1 GHz 532,
  *			else 400 MHz; A7 >= 1 GHz 266 MHz, else none
- *   read-only: kfc_scale_pct, a15_min_khz (load time) and counters
+ *   read-only: kfc_scale_pct, a15_min_khz, boost_max_khz (load time) and
+ *   counters
+ *
+ * A15 turbo-mode OPPs up to boost_max_khz are listed as boost frequencies:
+ * cpufreq only uses them with /sys/devices/system/cpu/cpufreq/boost = 1
+ * (default 0).
  *
  * The energy model (for the thermal power allocator) follows the table: each
  * entry gets the power of its own cluster's OPP (that CPU node's
@@ -88,7 +93,8 @@ struct bl_cluster {
 	struct clk *clk;
 	int opp_token;
 	bool have_table;
-	unsigned int nr;
+	unsigned int nr;		/* listed OPPs, boost ones included */
+	unsigned int nr_boost;		/* turbo OPPs at the top of khz[] */
 	unsigned int khz[BL_MAX_OPPS];	/* real kHz, ascending */
 	unsigned int cur_khz;		/* last rate set through bl_set_rate() */
 };
@@ -136,6 +142,7 @@ static unsigned int boost_a15_ms = 200;
 static unsigned long bl_a15_until;	/* jiffies: A15 touch boost active before this */
 static unsigned int kfc_scale_pct = 64;
 static unsigned int a15_min_khz = 900000;
+static unsigned int boost_max_khz = 1900000;
 static unsigned int switches_down, switches_up, switch_failures;
 static unsigned int last_switch_us, max_switch_us;
 
@@ -170,6 +177,8 @@ module_param(kfc_scale_pct, uint, 0444);
 MODULE_PARM_DESC(kfc_scale_pct, "A7 OPPs listed at this % of their clock (load time)");
 module_param(a15_min_khz, uint, 0444);
 MODULE_PARM_DESC(a15_min_khz, "lowest A15 OPP listed (load time)");
+module_param(boost_max_khz, uint, 0444);
+MODULE_PARM_DESC(boost_max_khz, "highest A15 turbo OPP listed as a boost frequency (load time, 0 = none)");
 module_param(switches_down, uint, 0444);
 module_param(switches_up, uint, 0444);
 module_param(switch_failures, uint, 0444);
@@ -507,6 +516,7 @@ static struct cpufreq_driver bl_driver = {
 	.get		= bl_get,
 	.init		= bl_init,
 	.exit		= bl_exit,
+	.set_boost	= cpufreq_boost_set_sw,
 	.register_em	= bl_register_em,
 };
 
@@ -720,7 +730,7 @@ static void bl_put_cluster(struct bl_cluster *c, const struct cpumask *cpus)
 }
 
 static int bl_get_cluster(struct bl_cluster *c, unsigned int first_cpu,
-			  const struct cpumask *cpus)
+			  const struct cpumask *cpus, unsigned int max_boost_khz)
 {
 	const char *reg[] = { "cpu", NULL };
 	unsigned long hz = 0;
@@ -741,6 +751,7 @@ static int bl_get_cluster(struct bl_cluster *c, unsigned int first_cpu,
 	c->have_table = true;
 
 	c->nr = 0;
+	c->nr_boost = 0;
 	while (c->nr < BL_MAX_OPPS) {
 		struct dev_pm_opp *opp = dev_pm_opp_find_freq_ceil(c->dev, &hz);
 		bool turbo;
@@ -749,11 +760,16 @@ static int bl_get_cluster(struct bl_cluster *c, unsigned int first_cpu,
 			break;
 		turbo = dev_pm_opp_is_turbo(opp);
 		dev_pm_opp_put(opp);
-		if (!turbo)
+		/* turbo OPPs only at the top, as boost entries */
+		if (!turbo && !c->nr_boost) {
 			c->khz[c->nr++] = hz / 1000;
+		} else if (turbo && hz / 1000 <= max_boost_khz) {
+			c->khz[c->nr++] = hz / 1000;
+			c->nr_boost++;
+		}
 		hz++;
 	}
-	return c->nr ? 0 : -ENODEV;
+	return c->nr > c->nr_boost ? 0 : -ENODEV;
 }
 
 static struct cpumask bl_cpus[2];
@@ -778,9 +794,9 @@ static int bl_probe(struct platform_device *pdev)
 		cpumask_set_cpu(i, &bl_cpus[0]);
 		cpumask_set_cpu(i + 4, &bl_cpus[1]);
 	}
-	ret = bl_get_cluster(a15, 0, &bl_cpus[0]);
+	ret = bl_get_cluster(a15, 0, &bl_cpus[0], boost_max_khz);
 	if (!ret)
-		ret = bl_get_cluster(kfc, 4, &bl_cpus[1]);
+		ret = bl_get_cluster(kfc, 4, &bl_cpus[1], 0);
 	if (ret) {
 		dev_err_probe(&pdev->dev, ret, "OPP setup failed\n");
 		goto put;
@@ -799,7 +815,7 @@ static int bl_probe(struct platform_device *pdev)
 		bl_table[n].frequency = kfc->khz[i] / 100 * kfc_scale_pct;
 		bl_table[n].driver_data = kfc->khz[i] | BL_KFC;
 	}
-	for (bl_a15_lo = 0; bl_a15_lo < a15->nr - 1 &&
+	for (bl_a15_lo = 0; bl_a15_lo < a15->nr - a15->nr_boost - 1 &&
 	     a15->khz[bl_a15_lo] < a15_min_khz; bl_a15_lo++)
 		;
 	for (i = bl_a15_lo; i < a15->nr; i++, n++) {
@@ -810,6 +826,8 @@ static int bl_probe(struct platform_device *pdev)
 		}
 		bl_table[n].frequency = a15->khz[i];
 		bl_table[n].driver_data = a15->khz[i];
+		if (i >= a15->nr - a15->nr_boost)
+			bl_table[n].flags = CPUFREQ_BOOST_FREQ;
 	}
 	bl_table[n].frequency = CPUFREQ_TABLE_END;
 
@@ -855,11 +873,12 @@ static int bl_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&bl_unboost_work, bl_unboost_fn);
 	INIT_DELAYED_WORK(&bl_a15_end_work, bl_a15_end_fn);
 	bl_input_registered = !input_register_handler(&bl_input_handler);
-	pr_info("A7 %u-%u MHz (as %u-%u), A15 %u-%u MHz, %s\n",
+	pr_info("A7 %u-%u MHz (as %u-%u), A15 %u-%u MHz (boost %u), %s\n",
 		kfc->khz[0] / 1000, kfc->khz[kfc->nr - 1] / 1000,
 		kfc->khz[0] / 1000 * kfc_scale_pct / 100,
 		kfc->khz[kfc->nr - 1] / 1000 * kfc_scale_pct / 100,
-		bl_a15_min() / 1000, a15->khz[a15->nr - 1] / 1000,
+		bl_a15_min() / 1000, a15->khz[a15->nr - a15->nr_boost - 1] / 1000,
+		a15->nr_boost ? a15->khz[a15->nr - 1] / 1000 : 0,
 		enable ? "A7 enabled" : "A15 only (enable=1 for the A7s)");
 	pr_info("migrate up %u ms / down %u ms / min %u ms, input boost %u MHz for %u ms\n",
 		up_ms, down_ms, min_residency_ms, boost_khz / 1000, boost_ms);
