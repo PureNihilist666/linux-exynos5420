@@ -18,6 +18,12 @@ struct exynos5_subcmu_info {
 	struct exynos5_subcmu_reg_dump *suspend_regs;
 	unsigned int nr_suspend_regs;
 	const char *pd_name;
+	/*
+	 * A clock outside the domain that must run whenever the domain is on
+	 * (0 = none): enabled by the clock driver at init, then held only
+	 * while the domain is powered.
+	 */
+	unsigned int pd_clk_id;
 };
 
 void exynos5_subcmus_init(struct samsung_clk_provider *ctx, int nr_cmus,

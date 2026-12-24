@@ -4,6 +4,7 @@
 // Author: Marek Szyprowski <m.szyprowski@samsung.com>
 // Common Clock Framework support for Exynos5 power-domain dependent clocks
 
+#include <linux/clk.h>
 #include <linux/io.h>
 #include <linux/mod_devicetable.h>
 #include <linux/of.h>
@@ -98,10 +99,65 @@ static int __maybe_unused exynos5_subcmu_resume(struct device *dev)
 	return 0;
 }
 
+/*
+ * Hold info->pd_clk_id from just before the domain powers on until it has
+ * powered off.  The clock driver enabled it at init (the domain may be on),
+ * which is the reference this takes over.
+ */
+struct exynos5_subcmu_pd_clk {
+	struct notifier_block nb;
+	struct clk *clk;
+	bool held;
+};
+
+static int exynos5_subcmu_pd_notify(struct notifier_block *nb,
+				    unsigned long action, void *data)
+{
+	struct exynos5_subcmu_pd_clk *pc =
+		container_of(nb, struct exynos5_subcmu_pd_clk, nb);
+
+	switch (action) {
+	case GENPD_NOTIFY_PRE_ON:
+		if (!pc->held && !clk_enable(pc->clk))
+			pc->held = true;
+		break;
+	case GENPD_NOTIFY_OFF:
+		if (pc->held)
+			clk_disable(pc->clk);
+		pc->held = false;
+		break;
+	}
+	return NOTIFY_OK;
+}
+
+static void __init exynos5_subcmu_pd_clk_init(struct device *dev,
+					      const struct exynos5_subcmu_info *info)
+{
+	struct exynos5_subcmu_pd_clk *pc;
+	struct clk_hw *hw;
+
+	if (!info->pd_clk_id)
+		return;
+	hw = ctx->clk_data.hws[info->pd_clk_id];
+	if (IS_ERR_OR_NULL(hw))
+		return;
+	pc = devm_kzalloc(dev, sizeof(*pc), GFP_KERNEL);
+	if (!pc)
+		return;
+	pc->clk = hw->clk;
+	pc->held = true;
+	pc->nb.notifier_call = exynos5_subcmu_pd_notify;
+	if (dev_pm_genpd_add_notifier(dev, &pc->nb))
+		dev_warn(dev, "%s stays on: no power domain notifier\n",
+			 clk_hw_get_name(hw));
+}
+
 static int __init exynos5_subcmu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct exynos5_subcmu_info *info = dev_get_drvdata(dev);
+
+	exynos5_subcmu_pd_clk_init(dev, info);
 
 	pm_runtime_set_suspended(dev);
 	pm_runtime_enable(dev);

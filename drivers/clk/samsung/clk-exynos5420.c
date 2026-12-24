@@ -1378,6 +1378,8 @@ static const struct exynos5_subcmu_info exynos5x_g3d_subcmu = {
 	.suspend_regs	= exynos5x_g3d_suspend_regs,
 	.nr_suspend_regs = ARRAY_SIZE(exynos5x_g3d_suspend_regs),
 	.pd_name	= "G3D",
+	/* see the clk_prepare_enable() of it in exynos5x_clk_init() */
+	.pd_clk_id	= CLK_MOUT_SW_ACLK_G3D,
 };
 
 static const struct exynos5_subcmu_info exynos5x_mfc_subcmu = {
@@ -1922,7 +1924,10 @@ static void __init exynos5x_clk_init(struct device_node *np,
 	/*
 	 * Keep top part of G3D clock path enabled permanently to ensure
 	 * that the internal busses get their clock regardless of the
-	 * main G3D clock enablement status.
+	 * main G3D clock enablement status.  The G3D sub-CMU then holds this
+	 * enable only while the G3D power domain is on (power domain
+	 * notifier), so VPLL, the only PLL under it, stops while the GPU is
+	 * powered off.
 	 */
 	clk_prepare_enable(hws[CLK_MOUT_SW_ACLK_G3D]->clk);
 	/*
