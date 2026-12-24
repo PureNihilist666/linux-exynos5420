@@ -412,9 +412,16 @@ static void exynos5420_asv_apply(struct exynos5420_asv_domain *d)
 		d->uv[i] = uv;
 	}
 
-	/* the energy model (CPU: cpufreq-dt, GPU: devfreq cooling) was built
-	 * from the old voltages; -EINVAL just means there is none */
-	em_dev_update_chip_binning(d->dev);
+	/*
+	 * The energy model (CPU: cpufreq-dt, GPU: devfreq cooling) was built
+	 * from the old voltages; -EINVAL just means there is none.  The
+	 * generic update recomputes each state from this device's own OPPs,
+	 * which only fits cpufreq-dt's CPU model: exynos5420-bl-cpufreq's
+	 * spans both clusters and rebuilds itself on these voltage changes.
+	 */
+	if (d->dev->bus != &cpu_subsys ||
+	    !strcmp(cpufreq_get_current_driver() ?: "", "cpufreq-dt"))
+		em_dev_update_chip_binning(d->dev);
 }
 
 /* record the DT voltages of dev's OPPs, then apply the table (lock held) */
