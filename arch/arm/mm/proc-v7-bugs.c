@@ -42,6 +42,7 @@ extern void cpu_v7_iciallu_switch_mm(phys_addr_t pgd_phys, struct mm_struct *mm)
 extern void cpu_v7_bpiall_switch_mm(phys_addr_t pgd_phys, struct mm_struct *mm);
 extern void cpu_v7_smc_switch_mm(phys_addr_t pgd_phys, struct mm_struct *mm);
 extern void cpu_v7_hvc_switch_mm(phys_addr_t pgd_phys, struct mm_struct *mm);
+extern void cpu_v7_switch_mm(phys_addr_t pgd_phys, struct mm_struct *mm);
 
 static void harden_branch_predictor_bpiall(void)
 {
@@ -287,6 +288,16 @@ void cpu_v7_ca15_ibe(void)
 {
 	if (check_spectre_auxcr(this_cpu_ptr(&spectre_warned), BIT(0)))
 		cpu_v7_spectre_v2_init();
+#ifdef CONFIG_HARDEN_BRANCH_PREDICTOR
+	/*
+	 * Without IBE, ICIALLU does not touch the branch predictor: the
+	 * Cortex-A15 switch_mm would only throw away the I-cache on every
+	 * address-space switch.  This runs again after every cpu_suspend(),
+	 * when the processor vtable is read-only: write it once, at boot.
+	 */
+	else if (cpu_do_switch_mm != cpu_v7_switch_mm)
+		cpu_do_switch_mm = cpu_v7_switch_mm;
+#endif
 	cpu_v7_spectre_bhb_init();
 }
 
