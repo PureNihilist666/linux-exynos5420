@@ -166,15 +166,17 @@
 	 * one cycle longer at 800/732/532 MHz.
 	 */
 	lpddr3: lpddr3 {
-		compatible = "jedec,lpddr3";
+		compatible = "lpddr3-01,0300", "jedec,lpddr3";
 		/*
-		 * From the DREX setup the bootloader leaves (MEMCONTROL 0x00312722
-		 * on both channels: LPDDR3, 32-bit, two chip selects): four x32 dies
-		 * for 3 GiB, 6 Gbit each. The manufacturer and revision IDs (MR5-MR7)
-		 * would need a mode register read on live DRAM and are left out.
+		 * Mode registers read back through DREX DIRECTCMD (MRR), the same
+		 * on both channels: Samsung (MR5 01h), revision 03h/00h (MR6/MR7).
+		 * MR8 differs per chip select: CS0 is two 4 Gbit x16 dies, CS1 one
+		 * 4 Gbit x32 die, 12 Gbit per 32-bit channel, 3 GiB in all.  This
+		 * node describes the CS0 dies; the timings are the same for both.
 		 */
-		density = <6144>;
-		io-width = <32>;
+		revision-id = <0x03 0x00>;
+		density = <4096>;
+		io-width = <16>;
 
 		tRFC-min-tck = <17>;
 		tRRD-min-tck = <2>;
