@@ -38,9 +38,28 @@ OPP, which stays small at 177 MHz). This fanless body sustains roughly
 1.2 GHz on all four A15s under long combined load; extra thermal pads between
 the shields and the back cover are known to help by 12-17 C.
 
-With the measured coefficients and all six GPU cores (b181, tablet flat on a
-table, air-conditioned room), 8 minutes of four A15 threads plus the GPU flat
-out peaked at 74 C (GPU weight 3:1: CPU average 1753 MHz, GPU 516 MHz) and
-81 C (weight 1:1: 1734 / 553 MHz). Neither reached the 90 C control point,
-so the weights couldn't be compared yet; that takes a 25-30 minute soak.
-The earlier table above was measured in a warmer room.
+Game-like load
+--------------
+
+A game keeps the GPU busy and one or two CPU threads, not four. Four
+20-minute runs from cold (below 40 C) with the screen on at brightness 135,
+on battery, normal trips: a paced 60 fps GPU scene heavy enough to run at
+about 40 fps at the top GPU OPP, plus one busy CPU thread. Averages over the
+second half of each run:
+
+=======  ========  ========  =======  ======
+Weight   A15 MHz   GPU MHz   Current  Peak
+=======  ========  ========  =======  ======
+3:1      1304      600       1320 mA  84 C
+1:1      1450      600       1390 mA  86 C
+1:1      1355      600       1400 mA  85 C
+3:1      1348      600       1445 mA  85 C
+=======  ========  ========  =======  ======
+
+The body levels off at 84-86 C, below the 90 C control point: no cooling
+device left state 0 in any minute of the four runs, and the GPU held its
+top OPP throughout. The weight therefore doesn't come into play for this
+kind of load (the two 1:1 runs differ as much as 1:1 and 3:1), and 3:1
+stays. At about 1.4 A a full battery lasts close to three hours of this.
+Throttling, and with it the weights, matters only for sustained all-core
+CPU load plus the GPU, which reaches 90 C in about half an hour.
