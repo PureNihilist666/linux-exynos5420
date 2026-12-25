@@ -4200,6 +4200,11 @@ static s32 brcmf_cfg80211_resume(struct wiphy *wiphy)
 
 	brcmf_dbg(TRACE, "Enter\n");
 
+	if (cfg->wowl.roam_paused) {
+		brcmf_fil_iovar_int_set(ifp, "roam_off", 0);
+		cfg->wowl.roam_paused = false;
+	}
+
 	if (cfg->wowl.active) {
 		brcmf_report_wowl_wakeind(wiphy, ifp);
 		brcmf_fil_iovar_int_set(ifp, "wowl_clear", 0);
@@ -4352,6 +4357,18 @@ static s32 brcmf_cfg80211_suspend(struct wiphy *wiphy,
 	} else {
 		/* Configure WOWL parameters */
 		brcmf_configure_wowl(cfg, ifp, wowl);
+
+		/*
+		 * Below the roam trigger the firmware keeps looking for a
+		 * better AP and reports every attempt with BRCMF_E_ROAM,
+		 * which wakes the host: every ~7 s on a Galaxy Tab S at
+		 * -80 dBm, keeping a suspended system awake ~20 % of the time.
+		 * Nothing uses the link while suspended; pause roaming until
+		 * resume.
+		 */
+		if (!ifp->drvr->settings->roamoff &&
+		    !brcmf_fil_iovar_int_set(ifp, "roam_off", 1))
+			cfg->wowl.roam_paused = true;
 
 		/* Prevent disassociation due to inactivity with keep-alive */
 		brcmf_keepalive_start(ifp, 30);

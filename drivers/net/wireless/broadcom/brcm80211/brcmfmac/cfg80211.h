@@ -316,6 +316,7 @@ struct brcmf_cfg80211_vif_event {
  * @nd_data_wait: wait queue to sync net detect data.
  * @nd_data_completed: completion for net detect data.
  * @nd_enabled: net detect enabled.
+ * @roam_paused: firmware roaming switched off for the suspend.
  */
 struct brcmf_cfg80211_wowl {
 	bool active;
@@ -325,6 +326,7 @@ struct brcmf_cfg80211_wowl {
 	wait_queue_head_t nd_data_wait;
 	bool nd_data_completed;
 	bool nd_enabled;
+	bool roam_paused;
 };
 
 /**
