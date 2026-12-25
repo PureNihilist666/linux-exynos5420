@@ -55,6 +55,7 @@
 #include <linux/moduleparam.h>
 #include <linux/mutex.h>
 #include <linux/notifier.h>
+#include <linux/soc/samsung/exynos5420-cluster.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
@@ -635,6 +636,17 @@ static void exynos5420_asv_reapply_cpu(struct exynos5420_asv_domain *d)
 
 	if (!policy)
 		return;
+	/*
+	 * With the cluster-migration driver one policy covers both clusters,
+	 * and the one the CPUs are not on is powered down: its dividers can't
+	 * settle without a clock (clk-cpu times out twice). Leave it; the next
+	 * switch sets its rate, and so its voltage, through the OPP core again.
+	 */
+	if (exynos5420_cluster_current() !=
+	    (d == &d->asv->dom[ASV_KFC] ? EXYNOS5420_CLUSTER_KFC : EXYNOS5420_CLUSTER_A15)) {
+		cpufreq_cpu_put(policy);
+		return;
+	}
 	down_write(&policy->rwsem);
 	cur = policy->cur * 1000UL;
 	nb = exynos5420_asv_neighbour(d, cur);
