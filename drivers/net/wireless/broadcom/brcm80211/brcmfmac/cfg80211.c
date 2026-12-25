@@ -3289,6 +3289,26 @@ brcmf_cfg80211_dump_station(struct wiphy *wiphy, struct net_device *ndev,
 	return -ENOENT;
 }
 
+/*
+ * Power-save tuning (development): the mode used while power save is on
+ * (PM_FAST by default, PM_MAX sleeps between beacons without the fast-return
+ * timer) and DTIM skipping (0 = firmware default, N = listen to every Nth DTIM
+ * beacon).  Applied whenever power save is (re)enabled, e.g. iw set power_save on.
+ */
+static int brcmf_pm_mode = PM_FAST;
+module_param_named(pm_mode, brcmf_pm_mode, int, 0644);
+MODULE_PARM_DESC(pm_mode, "mode while power save is on: 2 = PM_FAST (default), 1 = PM_MAX");
+static int brcmf_bcn_li_dtim;
+module_param_named(bcn_li_dtim, brcmf_bcn_li_dtim, int, 0644);
+MODULE_PARM_DESC(bcn_li_dtim, "listen to every Nth DTIM beacon while power save is on (0 = firmware default)");
+
+static void brcmf_apply_pm_tuning(struct brcmf_if *ifp, s32 pm)
+{
+	if (pm == PM_OFF || brcmf_bcn_li_dtim <= 0)
+		return;
+	brcmf_fil_iovar_int_set(ifp, "bcn_li_dtim", brcmf_bcn_li_dtim);
+}
+
 static s32
 brcmf_cfg80211_set_power_mgmt(struct wiphy *wiphy, struct net_device *ndev,
 			   bool enabled, s32 timeout)
@@ -3315,7 +3335,7 @@ brcmf_cfg80211_set_power_mgmt(struct wiphy *wiphy, struct net_device *ndev,
 		goto done;
 	}
 
-	pm = enabled ? PM_FAST : PM_OFF;
+	pm = enabled ? (brcmf_pm_mode == PM_MAX ? PM_MAX : PM_FAST) : PM_OFF;
 	/* Do not enable the power save after assoc if it is a p2p interface */
 	if (ifp->vif->wdev.iftype == NL80211_IFTYPE_P2P_CLIENT) {
 		brcmf_dbg(INFO, "Do not enable power save for P2P clients\n");
@@ -3324,6 +3344,8 @@ brcmf_cfg80211_set_power_mgmt(struct wiphy *wiphy, struct net_device *ndev,
 	brcmf_dbg(INFO, "power save %s\n", (pm ? "enabled" : "disabled"));
 
 	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM, pm);
+	if (!err)
+		brcmf_apply_pm_tuning(ifp, pm);
 	if (err) {
 		if (err == -ENODEV)
 			bphy_err(drvr, "net_device is not ready yet\n");
