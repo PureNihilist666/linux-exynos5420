@@ -53,6 +53,35 @@ struct dwc3_exynos {
 };
 
 #define DWC3_EXYNOS_CABLE_RETRY_MS	1000
+
+/*
+ * Development: "cable_detached=1" makes the glue treat the USB cable as
+ * unplugged whatever the extcon says: the core runtime-suspends and the PHY
+ * powers off, as on a real unplug, and the host sees a disconnect.  Together
+ * with the charger's input switched off this lets battery-powered tests run
+ * with the cable in place.  Writing 0 brings USB back.
+ */
+static bool dwc3_exynos_cable_detached;
+static struct dwc3_exynos *dwc3_exynos_cable_glue;	/* the one with a cable extcon */
+
+static int dwc3_exynos_set_cable_detached(const char *val,
+					  const struct kernel_param *kp)
+{
+	int ret = param_set_bool(val, kp);
+	struct dwc3_exynos *exynos = READ_ONCE(dwc3_exynos_cable_glue);
+
+	if (!ret && exynos)
+		mod_delayed_work(system_freezable_wq, &exynos->cable_work, 0);
+	return ret;
+}
+
+static const struct kernel_param_ops dwc3_exynos_cable_detached_ops = {
+	.set = dwc3_exynos_set_cable_detached,
+	.get = param_get_bool,
+};
+module_param_cb(cable_detached, &dwc3_exynos_cable_detached_ops,
+		&dwc3_exynos_cable_detached, 0644);
+MODULE_PARM_DESC(cable_detached, "treat the USB cable as unplugged (development)");
 #define DWC3_EXYNOS_CABLE_TRIES		120
 /*
  * Not "extcon": fw_devlink would make the cable detector a probe supplier of
@@ -86,7 +115,8 @@ static bool dwc3_exynos_cable_data(struct extcon_dev *edev)
 
 static void dwc3_exynos_cable_sync(struct dwc3_exynos *exynos)
 {
-	bool attached = dwc3_exynos_cable_data(exynos->edev);
+	bool attached = !READ_ONCE(dwc3_exynos_cable_detached) &&
+			dwc3_exynos_cable_data(exynos->edev);
 
 	if (attached && !exynos->cable_held) {
 		/* fails while system PM has runtime PM disabled: retry later */
@@ -269,6 +299,7 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
 		if (of_property_present(node, DWC3_EXYNOS_CABLE_PROP)) {
 			INIT_DELAYED_WORK(&exynos->cable_work,
 					  dwc3_exynos_cable_work);
+			WRITE_ONCE(dwc3_exynos_cable_glue, exynos);
 			queue_delayed_work(system_freezable_wq,
 					   &exynos->cable_work, 0);
 		}
@@ -300,6 +331,7 @@ static void dwc3_exynos_remove(struct platform_device *pdev)
 	int i;
 
 	if (of_property_present(pdev->dev.of_node, DWC3_EXYNOS_CABLE_PROP)) {
+		WRITE_ONCE(dwc3_exynos_cable_glue, NULL);
 		if (exynos->edev) {
 			devm_extcon_unregister_notifier(&pdev->dev, exynos->edev,
 							EXTCON_USB,

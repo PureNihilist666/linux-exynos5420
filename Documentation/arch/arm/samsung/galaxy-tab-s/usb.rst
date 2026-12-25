@@ -65,6 +65,21 @@ and deep sleep is unchanged (8 mA over an hour).
 Still on while DRD 0 is suspended: the glue clock ``usbd300`` (kept for
 system suspend, see :doc:`suspend`) and the PHY supplies LDO9/LDO11.
 
+Unplug emulation for tests
+==========================
+
+``dwc3_exynos.cable_detached=1`` (writable at runtime under
+``/sys/module/dwc3_exynos/parameters/``) makes the glue treat the cable as
+unplugged whatever the MUIC reports: it drops its runtime PM reference, the
+core suspends and the PHY powers off. The core only suspends once the gadget
+is disconnected, so soft-disconnect it first
+(``echo disconnect > /sys/class/udc/*/soft_connect``). Writing ``0`` and
+reconnecting the gadget brings USB back. Together with the charger's input
+switched off (MAX77888 ``CHG_CNFG_00`` = 0) the tablet then runs from its
+battery with the cable in place, which is how battery-powered measurements
+are taken without touching the cable. It is a development aid: with the
+override set, a real plug-in is ignored until it is cleared.
+
 Wake on cable changes
 =====================
 
