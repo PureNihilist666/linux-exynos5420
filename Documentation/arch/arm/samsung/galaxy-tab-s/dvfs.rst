@@ -33,7 +33,9 @@ Debugfs ``exynos5420-asv/`` shows the group and allows test offsets
 ``exynos5420_asv.*_opp_offsets=`` / ``*_offset_uv=`` apply per-OPP offsets
 before scaling starts. Note that an OPP voltage change only reaches the
 regulator on the next OPP change; the driver steps through a neighbour OPP
-to apply runtime offsets at once.
+to apply runtime offsets at once. That step is skipped for the CPU cluster
+not in use: it is powered down, its dividers can't settle, and the next
+switch to it sets the voltage through the OPP core anyway.
 
 Adaptive body bias (ABB)
 ========================

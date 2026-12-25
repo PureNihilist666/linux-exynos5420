@@ -141,6 +141,13 @@ including ~6 s of suspend/resume:
      - ~130 mA (woken every ~4.6 min)
    * - Wi-Fi up, not associated, WoWLAN, fixed ``brcmfmac``
      - ~9 mA
+   * - Wi-Fi associated (-80 dBm), WoWLAN, firmware roaming on in suspend
+     - ~93 mA (woken every ~7 s by roam events)
+   * - Wi-Fi associated (-80 dBm), WoWLAN, roaming paused in suspend
+     - ~15 mA (900 s, one continuous suspend)
+
+With the later power work (USB PHY off when unplugged, thermal zones on TMU
+interrupts) the Wi-Fi-down floor is 7.9 mA on the reference unit.
 
 Testing pitfalls
 ================

@@ -102,6 +102,16 @@ another ~5-10 mA here and makes every exchange wait for a beacon; it needs a
 screen-state hint from user space (an Android power HAL), which mainline
 ``brcmfmac`` doesn't take.
 
+For that hint, two ``brcmfmac`` module parameters (writable at runtime,
+applied whenever power save is switched on again) select the setting:
+
+- ``pm_mode``: 2 = ``PM_FAST`` (default), 1 = ``PM_MAX``;
+- ``bcn_li_dtim``: listen to every Nth DTIM beacon (0 = firmware default).
+
+At a weak signal (about -80 dBm, screen off, awake) ``PM_FAST`` drew
+106-117 mA and ``PM_MAX`` 88 mA; ``bcn_li_dtim`` added nothing measurable
+on that network. Power save off: 244 mA.
+
 Suspend and WoWLAN
 ==================
 
@@ -113,4 +123,14 @@ Suspend and WoWLAN
   in "sleep". ``brcmf_cfg80211_suspend`` now treats this case like "no
   WoWLAN": no wake IRQ, radio in MPC (minimum power consumption) mode. The
   drain is then the same as with Wi-Fi down (~9 mA).
-- When associated, WoWLAN works as upstream (keep-alive every 30 s).
+- **Associated + WoWLAN**: below the roam trigger the firmware keeps
+  looking for a better access point and reports every attempt with a
+  ``BRCMF_E_ROAM`` event, which raises host wake. At about -80 dBm that
+  woke the SoC every ~7 s (asleep 79 % of the time, ~93 mA). The driver now
+  sets ``roam_off`` for the duration of the suspend (when firmware roaming
+  is in use) and restores it at resume: a 15 minute suspend then ran
+  uninterrupted at ~15 mA, still associated afterwards. Keep-alive stays at
+  30 s.
+- Bringing Wi-Fi back costs ~1.3 s to associate and ~1.4 s for DHCP, so
+  switching it off in long sleeps (~8 mA instead of ~15 mA) is a policy
+  choice for user space: no push messages arrive while it is off.

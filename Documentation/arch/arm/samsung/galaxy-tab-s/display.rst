@@ -69,6 +69,35 @@ the panel refreshes itself from its RAM. Mainline does the same
   the link busy; fbdev damage goes through ``drm_atomic_helper_dirtyfb``.
 - Never combine ``drm.debug`` with a console on the panel: every debug line
   is a damage update, which logs another line.
+- 50 ms after the trigger is masked FIMD also gates its bus clock and pixel
+  clock (``exynosdrm.psr_clk_gate``, default on); every FIMD entry point
+  ungates them first. A static screen drops from ~210 to ~197 mA. Gating in
+  the same instant as the mask raced the last frame (garbage, 551 mA), hence
+  the two stages. Don't peek FIMD registers while gated: the bus hangs and
+  the watchdog resets the SoC.
+- Measured and left alone: gating DSIM or the SMMUs, the display buses at
+  100 MHz (no gain) and switching the DISP1 power domain off (breaks the
+  display until a reboot).
+
+Power with the screen on
+========================
+
+Static black screen at brightness 135: ~197 mA, of which the panel takes
+~95 mA (display-off DCS: 205 mA, sleep-in: 113 mA) and the display path on
+the SoC ~30 mA. A white screen costs ~535 mA.
+
+The panel's ACL (automatic current limiting, DCS 55h with the ACL ELVSS
+row) is a module parameter, ``panel_samsung_s6e3ha1.acl`` (default off, as
+it dims bright content): white at 135 drops to ~490 mA; grey and black are
+unchanged. It is not used in HBM.
+
+Blanking through fbdev
+======================
+
+``drm_fb_helper`` remembers a DPMS state set through ``FBIOBLANK``: a
+restore of the fbdev configuration (the last DRM file closing, also a
+render-only client) and fbcon's pan on resume keep a blanked display off
+instead of lighting the panel with stale contents.
 
 Display bus clocks at power-up
 ==============================

@@ -17,7 +17,10 @@ SoC and memory
   cluster 1 = 4x Cortex-A7 ("KFC", MPIDR 0x80000100-3). The CCI-400 is
   disabled at board level, so only one cluster can run at a time
   (see :doc:`cpu`).
-- 3 GiB LPDDR3 at up to 800 MHz (BPLL), two DREX channels.
+- 3 GiB LPDDR3 at up to 800 MHz (BPLL), two 32-bit DREX channels with two
+  chip selects each. Mode registers (read with an MRR through DIRECTCMD):
+  Samsung (MR5 01h), revision 03h/00h; CS0 is two 4 Gbit x16 dies, CS1 one
+  4 Gbit x32 die (MR8 5Bh / 1Bh), 12 Gbit per channel.
 - Chip fuses: ``CHIPID+0x4`` holds the ASV speed group (``0x1e08802a`` = group
   4 on the reference unit), ``CHIPID+0x1c`` the HPM value. See :doc:`dvfs`.
 
