@@ -1331,13 +1331,16 @@
  * test settled there with the A15 cores at ~1.2 GHz and the GPU at ~543 MHz
  * (~4 W with the estimated power coefficients on the CPU and GPU nodes).
  *
- * step_wise only lifts a clip when it sees the temperature falling, and
- * without polling it re-evaluates only on TMU interrupts: a clip set under
- * load stayed in place after the zone had cooled. Poll once a second.
+ * No idle polling: the TMU raises rising and falling threshold interrupts
+ * around the current temperature. Crossing the switch-on trip starts the
+ * 250 ms passive polling that IPA runs on; falling back below it raises
+ * an interrupt that lifts the limits. (A 1 s poll was needed with
+ * step_wise, which kept a clip after the zone cooled; it woke an idle CPU
+ * five times a second, once per zone.)
  */
 #define TAB_S_THERMAL_ZONE(z)						\
 	polling-delay-passive = <250>;					\
-	polling-delay = <1000>;						\
+	polling-delay = <0>;						\
 	sustainable-power = <4000>;					\
 	trips {								\
 		z##_on: cpu-alert-0 {					\
