@@ -167,6 +167,14 @@
 	 */
 	lpddr3: lpddr3 {
 		compatible = "jedec,lpddr3";
+		/*
+		 * From the DREX setup the bootloader leaves (MEMCONTROL 0x00312722
+		 * on both channels: LPDDR3, 32-bit, two chip selects): four x32 dies
+		 * for 3 GiB, 6 Gbit each. The manufacturer and revision IDs (MR5-MR7)
+		 * would need a mode register read on live DRAM and are left out.
+		 */
+		density = <6144>;
+		io-width = <32>;
 
 		tRFC-min-tck = <17>;
 		tRRD-min-tck = <2>;
