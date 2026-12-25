@@ -195,6 +195,15 @@ struct drm_fb_helper {
 	bool deferred_setup;
 
 	/**
+	 * @dpms_mode:
+	 *
+	 * The DPMS mode last set through &fb_ops.fb_blank. A restore of the
+	 * fbdev configuration (e.g. when the last DRM client closes) keeps
+	 * the display in this state instead of lighting a blanked console.
+	 */
+	int dpms_mode;
+
+	/**
 	 * @preferred_bpp:
 	 *
 	 * Temporary storage for the driver's preferred BPP setting passed to

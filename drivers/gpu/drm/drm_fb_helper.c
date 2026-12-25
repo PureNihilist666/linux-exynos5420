@@ -232,6 +232,10 @@ __drm_fb_helper_restore_fbdev_mode_unlocked(struct drm_fb_helper *fb_helper,
 		 * racing here, see drm_fb_helper_set_par().
 		 */
 		ret = drm_client_modeset_commit_locked(&fb_helper->client);
+	} else if (fb_helper->dpms_mode != DRM_MODE_DPMS_ON) {
+		/* blanked through fbdev: take the display back, but keep it dark */
+		ret = drm_client_modeset_dpms(&fb_helper->client,
+					      fb_helper->dpms_mode);
 	} else {
 		ret = drm_client_modeset_commit(&fb_helper->client);
 	}
@@ -309,6 +313,7 @@ static void drm_fb_helper_dpms(struct fb_info *info, int dpms_mode)
 	struct drm_fb_helper *fb_helper = info->par;
 
 	mutex_lock(&fb_helper->lock);
+	fb_helper->dpms_mode = dpms_mode;
 	drm_client_modeset_dpms(&fb_helper->client, dpms_mode);
 	mutex_unlock(&fb_helper->lock);
 }
@@ -1355,6 +1360,17 @@ static int pan_display_atomic(struct fb_var_screeninfo *var,
 	dx = var->xoffset - info->var.xoffset;
 	dy = var->yoffset - info->var.yoffset;
 	pan_set(fb_helper, dx, dy);
+
+	/*
+	 * Blanked through fbdev: nothing is shown, and a commit here would
+	 * light the display again (fbcon pans on redraws, e.g. on resume).
+	 * Keep the new offsets; unblanking commits them.
+	 */
+	if (fb_helper->dpms_mode != DRM_MODE_DPMS_ON) {
+		info->var.xoffset = var->xoffset;
+		info->var.yoffset = var->yoffset;
+		return 0;
+	}
 
 	ret = drm_client_modeset_commit_locked(&fb_helper->client);
 	if (!ret) {
