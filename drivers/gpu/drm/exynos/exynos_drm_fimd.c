@@ -199,8 +199,10 @@ struct fimd_context {
 
 	/* video-mode panel self refresh, frames gated by the panel's TE */
 	bool				psr;
-	spinlock_t			psr_lock;	/* TRIGCON vs suspended */
+	spinlock_t			psr_lock;	/* TRIGCON, clk_gated vs suspended */
 	struct delayed_work		psr_work;
+	bool				psr_running;	/* HWTRGMASK set: frames go out per TE */
+	bool				clk_gated;	/* bus/lcd clocks off in self refresh */
 
 	const struct fimd_driver_data *driver_data;
 	struct drm_encoder *encoder;
@@ -282,6 +284,42 @@ static inline void fimd_set_bits(struct fimd_context *ctx, u32 reg, u32 mask,
  */
 #define FIMD_PSR_VBLANK_OFF_MS	100
 
+/*
+ * In self refresh FIMD has nothing to do until the next update, so its bus
+ * and pixel clocks are stopped as well (Galaxy Tab S: -3 mA of the display
+ * path's ~32 mA).  Every path that touches the registers ungates them first.
+ */
+/*
+ * Masking the trigger only stops the next frame; one already started on the
+ * last TE is still being scanned out, and cutting the clocks under it leaves
+ * the panel showing garbage.  Gate one step later, after the in-flight frame.
+ */
+#define FIMD_PSR_GATE_MS	50
+static bool psr_clk_gate = true;
+module_param(psr_clk_gate, bool, 0644);
+MODULE_PARM_DESC(psr_clk_gate, "stop the FIMD clocks while the panel self-refreshes");
+
+/* callers hold psr_lock */
+static void __fimd_clk_ungate(struct fimd_context *ctx)
+{
+	if (!ctx->clk_gated)
+		return;
+	clk_enable(ctx->bus_clk);
+	clk_enable(ctx->lcd_clk);
+	ctx->clk_gated = false;
+}
+
+static void fimd_clk_hold(struct fimd_context *ctx)
+{
+	unsigned long flags;
+
+	if (!ctx->psr)
+		return;
+	spin_lock_irqsave(&ctx->psr_lock, flags);
+	__fimd_clk_ungate(ctx);
+	spin_unlock_irqrestore(&ctx->psr_lock, flags);
+}
+
 static void fimd_psr_set(struct fimd_context *ctx, bool run)
 {
 	void __iomem *trigcon = ctx->regs + ctx->driver_data->timing_base +
@@ -293,6 +331,7 @@ static void fimd_psr_set(struct fimd_context *ctx, bool run)
 	if (run)
 		val |= HWTRGMASK_ENABLE;
 	writel(val, trigcon);
+	ctx->psr_running = run;
 }
 
 static void fimd_psr_wake(struct fimd_context *ctx)
@@ -303,8 +342,10 @@ static void fimd_psr_wake(struct fimd_context *ctx)
 		return;
 
 	spin_lock_irqsave(&ctx->psr_lock, flags);
-	if (!ctx->suspended)
+	if (!ctx->suspended) {
+		__fimd_clk_ungate(ctx);
 		fimd_psr_set(ctx, true);
+	}
 	spin_unlock_irqrestore(&ctx->psr_lock, flags);
 
 	mod_delayed_work(system_wq, &ctx->psr_work,
@@ -319,8 +360,19 @@ static void fimd_psr_work(struct work_struct *work)
 
 	spin_lock_irqsave(&ctx->psr_lock, flags);
 	/* a vblank user (page flip event, vsync wait) keeps frames going */
-	if (!ctx->suspended && !test_bit(0, &ctx->irq_flags))
-		fimd_psr_set(ctx, false);
+	if (!ctx->suspended && !test_bit(0, &ctx->irq_flags)) {
+		if (ctx->psr_running) {
+			/* stop new frames; gate after the one in flight */
+			fimd_psr_set(ctx, false);
+			if (READ_ONCE(psr_clk_gate))
+				mod_delayed_work(system_wq, &ctx->psr_work,
+						 msecs_to_jiffies(FIMD_PSR_GATE_MS));
+		} else if (READ_ONCE(psr_clk_gate) && !ctx->clk_gated) {
+			clk_disable(ctx->lcd_clk);
+			clk_disable(ctx->bus_clk);
+			ctx->clk_gated = true;
+		}
+	}
 	spin_unlock_irqrestore(&ctx->psr_lock, flags);
 }
 
@@ -331,6 +383,7 @@ static int fimd_enable_vblank(struct exynos_drm_crtc *crtc)
 
 	if (ctx->suspended)
 		return -EPERM;
+	fimd_clk_hold(ctx);
 
 	if (!test_and_set_bit(0, &ctx->irq_flags)) {
 		val = readl(ctx->regs + VIDINTCON0);
@@ -365,6 +418,7 @@ static void fimd_disable_vblank(struct exynos_drm_crtc *crtc)
 
 	if (ctx->suspended)
 		return;
+	fimd_clk_hold(ctx);
 
 	if (test_and_clear_bit(0, &ctx->irq_flags)) {
 		val = readl(ctx->regs + VIDINTCON0);
@@ -392,6 +446,7 @@ static void fimd_wait_for_vblank(struct exynos_drm_crtc *crtc)
 
 	if (ctx->suspended)
 		return;
+	fimd_clk_hold(ctx);
 
 	atomic_set(&ctx->wait_vsync_event, 1);
 	fimd_psr_wake(ctx);
@@ -898,6 +953,7 @@ static void fimd_atomic_begin(struct exynos_drm_crtc *crtc)
 
 	if (ctx->suspended)
 		return;
+	fimd_clk_hold(ctx);
 
 	for (i = 0; i < WINDOWS_NR; i++)
 		fimd_shadow_protect_win(ctx, i, true);
@@ -910,6 +966,7 @@ static void fimd_atomic_flush(struct exynos_drm_crtc *crtc)
 
 	if (ctx->suspended)
 		return;
+	fimd_clk_hold(ctx);
 
 	for (i = 0; i < WINDOWS_NR; i++)
 		fimd_shadow_protect_win(ctx, i, false);
@@ -934,6 +991,7 @@ static void fimd_update_plane(struct exynos_drm_crtc *crtc,
 
 	if (ctx->suspended)
 		return;
+	fimd_clk_hold(ctx);
 
 	offset = state->src.x * cpp;
 	offset += state->src.y * pitch;
@@ -1021,6 +1079,7 @@ static void fimd_disable_plane(struct exynos_drm_crtc *crtc,
 
 	if (ctx->suspended)
 		return;
+	fimd_clk_hold(ctx);
 
 	fimd_enable_video_output(ctx, win, false);
 
@@ -1070,16 +1129,17 @@ static void fimd_atomic_disable(struct exynos_drm_crtc *crtc)
 	fimd_wait_for_vblank(crtc);
 	fimd_disable_vblank(crtc);
 
-	writel(0, ctx->regs + VIDCON0);
-
 	if (ctx->psr) {
 		unsigned long flags;
 
 		cancel_delayed_work_sync(&ctx->psr_work);
 		spin_lock_irqsave(&ctx->psr_lock, flags);
+		__fimd_clk_ungate(ctx);
 		ctx->suspended = true;
 		spin_unlock_irqrestore(&ctx->psr_lock, flags);
 	}
+
+	writel(0, ctx->regs + VIDCON0);
 
 	pm_runtime_put_sync(ctx->dev);
 	ctx->suspended = true;
@@ -1157,6 +1217,7 @@ static void fimd_dp_clock_enable(struct exynos_drm_clk *clk, bool enable)
 		pm_runtime_resume_and_get(ctx->dev);
 
 	ctx->dp_clk_enabled = enable;
+	fimd_clk_hold(ctx);
 	writel(val, ctx->regs + DP_MIE_CLKCON);
 
 	if (!enable)
