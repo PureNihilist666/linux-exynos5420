@@ -15,6 +15,7 @@ struct s6e3ha1_level {
 	u8 ca[S6E3HA1_CA_LEN];	/* gamma */
 	u8 aor[2];		/* B2h: AMOLED off ratio (AID) */
 	u8 elvss;		/* B6h 2nd parameter, ACL off */
+	u8 elvss_acl;		/* the same with ACL on */
 };
 
 int s6e3ha1_dimming_build(const u8 *mtp, struct s6e3ha1_level *levels);

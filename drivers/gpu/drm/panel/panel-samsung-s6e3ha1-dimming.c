@@ -577,6 +577,7 @@ int s6e3ha1_dimming_build(const u8 *mtp, struct s6e3ha1_level *levels)
 			}
 		}
 		l->elvss = s6e3ha1_elvss[0][step];
+		l->elvss_acl = s6e3ha1_elvss[1][step];
 	}
 
 	/* 400 nit: the factory HBM gamma (C8h 34..39 and 73..87) */

@@ -210,24 +210,36 @@ static int s6e3ha1_brightness_level(const struct s6e3ha1 *ctx, int b)
 	return i;
 }
 
-/* the vendor update_brightness() sequence, ACL off, 25 degrees C */
+/*
+ * ACL (AMOLED current limiting) dims bright, mostly-white frames by up to
+ * 15 %, which lowers the panel current.  The vendor kernel keeps it off and
+ * turns it on in Samsung's power saving mode; never at HBM.  Takes effect at
+ * the next brightness write.
+ */
+static bool acl;
+module_param(acl, bool, 0644);
+MODULE_PARM_DESC(acl, "ACL 15 % (AMOLED current limiting, saves power on bright content)");
+
+/* the vendor update_brightness() sequence, 25 degrees C */
 static void s6e3ha1_write_level(struct s6e3ha1 *ctx,
 				struct mipi_dsi_multi_context *dsi_ctx, int lvl)
 {
 	const struct s6e3ha1_level *l = &ctx->levels[lvl];
 	u8 ca[1 + S6E3HA1_CA_LEN] = { 0xca };
 	u8 hbm_elvss = lvl == S6E3HA1_HBM_LEVEL ? ctx->mtp[39] : ctx->elvss[20];
+	bool on = READ_ONCE(acl) && lvl != S6E3HA1_HBM_LEVEL;
 
 	memcpy(&ca[1], l->ca, S6E3HA1_CA_LEN);
 
 	s6e3ha1_seq(dsi_ctx, 0xf0, 0x5a, 0x5a);
 	mipi_dsi_dcs_write_buffer_multi(dsi_ctx, ca, sizeof(ca));
 	mipi_dsi_dcs_write_var_seq_multi(dsi_ctx, 0xb2, l->aor[0], l->aor[1]);	/* AID */
-	mipi_dsi_dcs_write_var_seq_multi(dsi_ctx, 0xb6, 0x9c, l->elvss);	/* MPS, ELVSS */
+	mipi_dsi_dcs_write_var_seq_multi(dsi_ctx, 0xb6, on ? 0x8c : 0x9c,	/* MPS, ELVSS */
+					 on ? l->elvss_acl : l->elvss);
 	s6e3ha1_seq(dsi_ctx, 0xb0, 0x14);			/* 21st param: */
 	mipi_dsi_dcs_write_var_seq_multi(dsi_ctx, 0xb6, hbm_elvss);		/* HBM ELVSS */
-	s6e3ha1_seq(dsi_ctx, 0x55, 0x00);			/* ACL off */
-	s6e3ha1_seq(dsi_ctx, 0xb5, 0x41);			/* OPR average */
+	mipi_dsi_dcs_write_var_seq_multi(dsi_ctx, 0x55, on ? 0x01 : 0x00);	/* ACL 15 % / off */
+	mipi_dsi_dcs_write_var_seq_multi(dsi_ctx, 0xb5, on ? 0x51 : 0x41);	/* OPR average */
 	s6e3ha1_seq(dsi_ctx, 0xb0, 0x05);			/* 6th param: */
 	s6e3ha1_seq(dsi_ctx, 0xb8, 0x19);			/* TSET, 25 C */
 	s6e3ha1_seq(dsi_ctx, 0xf7, 0x03);			/* gamma update */
