@@ -818,6 +818,15 @@ static void em_check_capacity_update(void)
 		if (cpumask_test_cpu(cpu, cpu_done_mask))
 			continue;
 
+		/*
+		 * An offline CPU has no policy yet; registering its EM when
+		 * it comes up runs this check again.  Counting it as failed
+		 * would re-arm the work every second for as long as the CPU
+		 * stays offline (e.g. CPUs that are never brought up).
+		 */
+		if (!cpu_online(cpu))
+			continue;
+
 		policy = cpufreq_cpu_get(cpu);
 		if (!policy) {
 			failed_cpus++;
