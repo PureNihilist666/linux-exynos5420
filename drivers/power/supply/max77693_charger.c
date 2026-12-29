@@ -38,6 +38,7 @@ struct max77693_charger {
 	u32 thermal_regulation_temp;
 	u32 batttery_overcurrent;
 	u32 fast_charge_current;
+	u32 input_current_limit;
 	u32 top_off_current;
 	u32 charge_input_threshold_volt;
 
@@ -764,7 +765,7 @@ static void max77693_charger_extcon_work(struct work_struct *work)
 	switch (connector) {
 	case EXTCON_CHG_USB_CDP:
 		/* BC1.2 charging downstream port: data plus up to 1.5 A */
-		input_current = min(1500000, chg->fast_charge_current);
+		input_current = min(1500000, chg->input_current_limit);
 		set_charging = true;
 		set_otg = false;
 
@@ -784,7 +785,7 @@ static void max77693_charger_extcon_work(struct work_struct *work)
 	case EXTCON_CHG_USB_ACA:
 	case EXTCON_CHG_USB_FAST:
 	case EXTCON_CHG_USB_PD:
-		input_current = chg->fast_charge_current;
+		input_current = chg->input_current_limit;
 		set_charging = true;
 		set_otg = false;
 
@@ -961,6 +962,10 @@ static int max77693_dt_init(struct device *dev, struct max77693_charger *chg)
 		chg->fast_charge_current =
 			battery_info->constant_charge_current_max_ua;
 
+	if (of_property_read_u32(np, "input-current-limit-microamp",
+			&chg->input_current_limit))
+		chg->input_current_limit = chg->fast_charge_current;
+
 	chg->top_off_current = DEFAULT_TOP_OFF_THRESHOLD_CURRENT;
 	if (!IS_ERR_OR_NULL(battery_info) &&
 	    battery_info->charge_term_current_ua > 0)
@@ -974,6 +979,7 @@ static int max77693_dt_init(struct device *dev, struct max77693_charger *chg)
 static int max77693_dt_init(struct device *dev, struct max77693_charger *chg)
 {
 	chg->fast_charge_current = DEFAULT_FAST_CHARGE_CURRENT;
+	chg->input_current_limit = DEFAULT_FAST_CHARGE_CURRENT;
 	chg->top_off_current = DEFAULT_TOP_OFF_THRESHOLD_CURRENT;
 
 	chg->props = &max77693_props;
