@@ -24,6 +24,7 @@ struct max77693_properties {
 	u32 fast_charge_current_step;
 	u32 input_current_step;
 	bool linear_constant_volt;	/* 25 mV steps from 3.725 V */
+	unsigned int fast_charge_timer;	/* hours */
 };
 
 struct max77693_charger {
@@ -50,12 +51,15 @@ struct max77693_charger {
 static const struct max77693_properties max77693_props = {
 	.fast_charge_current_step = 33300,	/* 33.3mA steps */
 	.input_current_step = 20000,		/* 20mA steps */
+	.fast_charge_timer = DEFAULT_FAST_CHARGE_TIMER,
 };
 
 static const struct max77693_properties max77888_props = {
 	.fast_charge_current_step = 40000,	/* 40mA steps */
 	.input_current_step = 25000,		/* 25mA steps */
 	.linear_constant_volt = true,
+	/* tablet batteries take 10 h from a 500 mA port */
+	.fast_charge_timer = 12,
 };
 
 static int max77693_get_charger_state(struct regmap *regmap, int *val)
@@ -853,7 +857,7 @@ static int max77693_reg_init(struct max77693_charger *chg)
 		return ret;
 	}
 
-	ret = max77693_set_fast_charge_timer(chg, DEFAULT_FAST_CHARGE_TIMER);
+	ret = max77693_set_fast_charge_timer(chg, chg->props->fast_charge_timer);
 	if (ret)
 		return ret;
 
