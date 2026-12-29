@@ -23,6 +23,7 @@ static const char *max77693_charger_manufacturer	= "Maxim Integrated";
 struct max77693_properties {
 	u32 fast_charge_current_step;
 	u32 input_current_step;
+	bool linear_constant_volt;	/* 25 mV steps from 3.725 V */
 };
 
 struct max77693_charger {
@@ -54,6 +55,7 @@ static const struct max77693_properties max77693_props = {
 static const struct max77693_properties max77888_props = {
 	.fast_charge_current_step = 40000,	/* 40mA steps */
 	.input_current_step = 25000,		/* 25mA steps */
+	.linear_constant_volt = true,
 };
 
 static int max77693_get_charger_state(struct regmap *regmap, int *val)
@@ -519,6 +521,16 @@ static int max77693_set_constant_volt(struct max77693_charger *chg,
 {
 	unsigned int data;
 
+	/* MAX77888: the MAX77693 codes below would give up to 100 mV more */
+	if (chg->props->linear_constant_volt) {
+		if (uvolt < 3725000 || uvolt > 4400000) {
+			dev_err(chg->dev, "Wrong value for charging constant voltage\n");
+			return -EINVAL;
+		}
+		data = (uvolt - 3725000) / 25000;
+		goto write;
+	}
+
 	/*
 	 * 0x00 - 3.650 V
 	 * 0x01 - 3.675 V
@@ -540,6 +552,7 @@ static int max77693_set_constant_volt(struct max77693_charger *chg,
 		return -EINVAL;
 	}
 
+write:
 	data <<= CHG_CNFG_04_CHGCVPRM_SHIFT;
 
 	dev_dbg(chg->dev, "Charging constant voltage: %u (0x%x)\n", uvolt,
