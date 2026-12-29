@@ -4567,6 +4567,12 @@ void brcmf_sdio_cancel_datawork(struct brcmf_sdio *bus)
 		cancel_work_sync(&bus->datawork);
 }
 
+void brcmf_sdio_flush_datawork(struct brcmf_sdio *bus)
+{
+	if (bus)
+		flush_work(&bus->datawork);
+}
+
 /* Detach and free everything */
 void brcmf_sdio_remove(struct brcmf_sdio *bus)
 {

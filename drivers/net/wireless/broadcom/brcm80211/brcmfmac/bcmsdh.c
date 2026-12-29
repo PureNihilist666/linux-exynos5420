@@ -1233,8 +1233,17 @@ static int brcmf_ops_sdio_resume(struct device *dev)
 	bool cap_power_off = !!(func->card->host->caps & MMC_CAP_POWER_OFF_CARD);
 
 	brcmf_dbg(SDIO, "Enter: F%d\n", func->num);
-	if (func->num != 2)
+	if (func->num != 2) {
+		/*
+		 * Function 2 brings the bus back up, but the wiphy is a child
+		 * of function 1 and devices resume in parallel.  Wait here, or
+		 * the wiphy resumes on a bus that is still down and the
+		 * firmware is never taken out of WoWL mode.
+		 */
+		if (func->num == 1 && sdiodev->func2)
+			device_pm_wait_for_dev(dev, &sdiodev->func2->dev);
 		return 0;
+	}
 
 	if (!sdiodev->wowl_enabled && cap_power_off) {
 		/* bus was powered off and device removed, probe again */
@@ -1248,6 +1257,8 @@ static int brcmf_ops_sdio_resume(struct device *dev)
 			disable_irq_wake(sdiodev->settings->bus.sdio.oob_irq_nr);
 
 		brcmf_sdiod_freezer_off(sdiodev);
+		/* the thawed data worker marks the bus up: wait for it */
+		brcmf_sdio_flush_datawork(sdiodev->bus);
 	}
 
 	return ret;
