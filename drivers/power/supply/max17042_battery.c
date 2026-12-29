@@ -438,6 +438,12 @@ static int max17042_get_property(struct power_supply *psy,
 	return 0;
 }
 
+static void max17042_clear_alerts(struct max17042_chip *chip)
+{
+	regmap_clear_bits(chip->regmap, MAX17042_STATUS,
+			  0xFFFF & ~(STATUS_POR_BIT | STATUS_BST_BIT));
+}
+
 static int max17042_set_property(struct power_supply *psy,
 			    enum power_supply_property psp,
 			    const union power_supply_propval *val)
@@ -462,6 +468,8 @@ static int max17042_set_property(struct power_supply *psy,
 		/* Write both MAX and MIN ALERT */
 		data = (data & 0xff00) + temp;
 		ret = regmap_write(map, MAX17042_TALRT_Th, data);
+		if (!ret)
+			max17042_clear_alerts(chip);
 		break;
 	case POWER_SUPPLY_PROP_TEMP_ALERT_MAX:
 		ret = regmap_read(map, MAX17042_TALRT_Th, &data);
@@ -476,6 +484,8 @@ static int max17042_set_property(struct power_supply *psy,
 		/* Write both MAX and MIN ALERT */
 		data = (data & 0xff) + (temp << 8);
 		ret = regmap_write(map, MAX17042_TALRT_Th, data);
+		if (!ret)
+			max17042_clear_alerts(chip);
 		break;
 	default:
 		ret = -EINVAL;
@@ -904,8 +914,7 @@ static irqreturn_t max17042_thread_handler(int id, void *dev)
 	}
 
 	/* we implicitly handle all alerts via power_supply_changed */
-	regmap_clear_bits(chip->regmap, MAX17042_STATUS,
-			  0xFFFF & ~(STATUS_POR_BIT | STATUS_BST_BIT));
+	max17042_clear_alerts(chip);
 
 	power_supply_changed(chip->battery);
 	return IRQ_HANDLED;
@@ -1207,6 +1216,12 @@ static int max17042_suspend(struct device *dev)
 	if (chip->irq) {
 		disable_irq(chip->irq);
 		max17042_set_suspend_soc_threshold(chip);
+		/*
+		 * An alert cleared while its limit was still exceeded is set
+		 * again at once and holds the line low.  Clear what is left
+		 * over, or no later alert makes an edge to wake up on.
+		 */
+		max17042_clear_alerts(chip);
 		enable_irq_wake(chip->irq);
 	}
 
