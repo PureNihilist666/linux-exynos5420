@@ -38,6 +38,7 @@ struct max77693_charger {
 	u32 thermal_regulation_temp;
 	u32 batttery_overcurrent;
 	u32 fast_charge_current;
+	u32 top_off_current;
 	u32 charge_input_threshold_volt;
 
 	/* USB cable notifications */
@@ -861,8 +862,7 @@ static int max77693_reg_init(struct max77693_charger *chg)
 	if (ret)
 		return ret;
 
-	ret = max77693_set_top_off_threshold_current(chg,
-			DEFAULT_TOP_OFF_THRESHOLD_CURRENT);
+	ret = max77693_set_top_off_threshold_current(chg, chg->top_off_current);
 	if (ret)
 		return ret;
 
@@ -904,7 +904,7 @@ static int max77693_reg_init(struct max77693_charger *chg)
 static int max77693_dt_init(struct device *dev, struct max77693_charger *chg)
 {
 	struct device_node *np = dev->of_node;
-	struct power_supply_battery_info *battery_info;
+	struct power_supply_battery_info *battery_info = NULL;
 	struct device_node *np_conn, *np_edev;
 
 	if (!np) {
@@ -961,6 +961,11 @@ static int max77693_dt_init(struct device *dev, struct max77693_charger *chg)
 		chg->fast_charge_current =
 			battery_info->constant_charge_current_max_ua;
 
+	chg->top_off_current = DEFAULT_TOP_OFF_THRESHOLD_CURRENT;
+	if (!IS_ERR_OR_NULL(battery_info) &&
+	    battery_info->charge_term_current_ua > 0)
+		chg->top_off_current = battery_info->charge_term_current_ua;
+
 	chg->props = of_device_get_match_data(chg->dev);
 
 	return 0;
@@ -969,6 +974,7 @@ static int max77693_dt_init(struct device *dev, struct max77693_charger *chg)
 static int max77693_dt_init(struct device *dev, struct max77693_charger *chg)
 {
 	chg->fast_charge_current = DEFAULT_FAST_CHARGE_CURRENT;
+	chg->top_off_current = DEFAULT_TOP_OFF_THRESHOLD_CURRENT;
 
 	chg->props = &max77693_props;
 
