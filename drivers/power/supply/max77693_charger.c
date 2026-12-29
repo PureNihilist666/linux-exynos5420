@@ -662,12 +662,11 @@ static int max77693_set_fast_charge_current(struct max77693_charger *chg,
 {
 	unsigned int data;
 
-	if (uamp > 2100000) {
+	data = uamp / chg->props->fast_charge_current_step;
+	if (data > CHG_CNFG_02_CC_MASK >> CHG_CNFG_02_CC_SHIFT) {
 		dev_err(chg->dev, "Wrong value for fast charge current\n");
 		return -EINVAL;
 	}
-
-	data = uamp / chg->props->fast_charge_current_step;
 
 	data <<= CHG_CNFG_02_CC_SHIFT;
 
