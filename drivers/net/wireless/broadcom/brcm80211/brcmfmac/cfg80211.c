@@ -3301,6 +3301,9 @@ MODULE_PARM_DESC(pm_mode, "mode while power save is on: 2 = PM_FAST (default), 1
 static int brcmf_bcn_li_dtim;
 module_param_named(bcn_li_dtim, brcmf_bcn_li_dtim, int, 0644);
 MODULE_PARM_DESC(bcn_li_dtim, "listen to every Nth DTIM beacon while power save is on (0 = firmware default)");
+static int brcmf_suspend_bcn_li_dtim = 3;
+module_param_named(suspend_bcn_li_dtim, brcmf_suspend_bcn_li_dtim, int, 0644);
+MODULE_PARM_DESC(suspend_bcn_li_dtim, "listen to every Nth DTIM beacon in system suspend (default 3, 0 = as while awake)");
 
 static void brcmf_apply_pm_tuning(struct brcmf_if *ifp, s32 pm)
 {
@@ -4211,6 +4214,11 @@ static s32 brcmf_cfg80211_resume(struct wiphy *wiphy)
 		brcmf_config_wowl_pattern(ifp, "clr", NULL, 0, NULL, 0);
 		if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_WOWL_ARP_ND))
 			brcmf_configure_arp_nd_offload(ifp, true);
+		if (brcmf_suspend_bcn_li_dtim > 0) {
+			brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM, PM_OFF);
+			brcmf_fil_iovar_int_set(ifp, "bcn_li_dtim",
+						max(brcmf_bcn_li_dtim, 0));
+		}
 		brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM,
 				      cfg->wowl.pre_pmmode);
 		cfg->wowl.active = false;
@@ -4238,6 +4246,12 @@ static void brcmf_configure_wowl(struct brcmf_cfg80211_info *cfg,
 	if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_WOWL_ARP_ND))
 		brcmf_configure_arp_nd_offload(ifp, false);
 	brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_PM, &cfg->wowl.pre_pmmode);
+	/* the firmware takes a new listen interval when power save starts */
+	if (brcmf_suspend_bcn_li_dtim > 0) {
+		brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM, PM_OFF);
+		brcmf_fil_iovar_int_set(ifp, "bcn_li_dtim",
+					brcmf_suspend_bcn_li_dtim);
+	}
 	brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM, PM_MAX);
 
 	wowl_config = 0;
