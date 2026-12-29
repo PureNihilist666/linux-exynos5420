@@ -113,9 +113,10 @@
 	battery: battery {
 		compatible = "simple-battery";
 		voltage-max-design-microvolt = <4350000>;
-		/* vendor TA input limit; the charger uses one value for both */
-		constant-charge-current-max-microamp = <1800000>;
+		constant-charge-current-max-microamp = <2200000>;
 		charge-term-current-microamp = <250000>;
+		/* charging: vendor -5..53, but Li-ion should not charge below 0 */
+		operating-range-celsius = <0 53>;
 	};
 
 	/* MAX17050 fuel gauge on a bit-banged bus, as the vendor */
@@ -1489,6 +1490,7 @@
 			monitored-battery = <&battery>;
 			maxim,usb-connector = <&usb_connector>;
 			maxim,constant-microvolt = <4350000>;
+			input-current-limit-microamp = <1800000>;
 			maxim,min-system-microvolt = <3600000>;
 			maxim,thermal-regulation-celsius = <70>;
 			maxim,battery-overcurrent-microamp = <3500000>;
