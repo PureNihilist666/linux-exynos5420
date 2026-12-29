@@ -29,7 +29,14 @@ properties:
     description:
       Phandle to "simple-battery"-compatible battery node.
       The constant-charge-current-max-microamps property of the battery
-      node is used to specify the fast charge current.
+      node is used to specify the fast charge current. With
+      operating-range-celsius, charging slows down towards the limits of that
+      range and stops outside it.
+
+  input-current-limit-microamp:
+    description:
+      Highest current to draw from a dedicated charger. Defaults to the
+      fast charge current.
 
   maxim,constant-microvolt:
     description: |
