@@ -145,9 +145,18 @@ including ~6 s of suspend/resume:
      - ~93 mA (woken every ~7 s by roam events)
    * - Wi-Fi associated (-80 dBm), WoWLAN, roaming paused in suspend
      - ~15 mA (900 s, one continuous suspend)
+   * - Wi-Fi associated, WoWLAN on TCP/QUIC only, every third beacon
+     - 11.9 mA (1 h, one continuous suspend)
 
 With the later power work (USB PHY off when unplugged, thermal zones on TMU
-interrupts) the Wi-Fi-down floor is 7.9 mA on the reference unit.
+interrupts) the Wi-Fi-down floor is 8.0 mA on the reference unit (1 h).
+
+The vendor kernel reaches 5.0 mA (Wi-Fi off) and 10.0 mA (associated) on the
+same tablet. What the remaining 3 mA are is not known. Ruled out: PMU sleep
+configuration, PMIC rail modes, pin states in sleep, the 24 MHz crystal, the
+charger's ``CNFG_00``, the S2ABB01 eMMC supply chip, power to the Wi-Fi chip,
+and the sensor, touch, touch key and SD host drivers (one hour with all of
+them unbound: no change).
 
 Testing pitfalls
 ================
@@ -162,6 +171,7 @@ Testing pitfalls
 - ``printk.console_suspend=N`` keeps suspend-time messages in the RAM log.
 - ``pm_test`` bypasses the cluster switch path; don't use it with this code.
 - The fuel gauge's 0.5 mAh steps make short runs meaningless for drain; use
-  10 minutes or more per sample.
+  10 minutes or more per sample, an hour to tell 1 mA apart. The gauge's
+  average current read after resume includes the resume itself.
 - If deep sleep can't be used, ``s2idle`` works (devices suspend, CPUs idle in
   WFI) at a much higher drain.

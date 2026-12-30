@@ -21,7 +21,7 @@ the places where mainline behaved differently and what was done about it.
        ``ARM_ATAG_DTB_COMPAT``)
    * - Clusters
      - IKS cluster switcher, one cluster at a time, A7 at low load
-     - A15 cluster only; switches to the A7 cluster only to enter sleep
+     - the same scheme, one cluster at a time (:doc:`cpu`)
    * - Timer
      - MCT
      - arch timer disabled in DT (A7 ``CNTVOFF`` not set by the firmware),
@@ -79,6 +79,52 @@ the places where mainline behaved differently and what was done about it.
      - sec_log ring in RAM, readable from recovery as ``/proc/sec_log``
      - optional sec-log console writer (dev only), ``reserved-memory`` for
        the rings the secure world keeps writing
+
+Measured
+========
+
+One SM-T700 with the same battery, brightness 135 of 255, mainline 6.18.63 at
+the factory (ASV) voltages against LineageOS 21 on the 3.4 kernel. Average
+battery current from the fuel gauge's charge counter, 10 to 15 minutes per
+row, one hour for deep sleep.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 25 25
+
+   * - State
+     - Stock
+     - Mainline
+   * - Deep sleep, Wi-Fi off
+     - 5.0 mA
+     - 8.0 mA
+   * - Deep sleep, Wi-Fi associated
+     - 10.0 mA
+     - 11.9 mA
+   * - Awake, screen off, Wi-Fi off
+     - 37 mA
+     - 83 mA
+   * - Black screen
+     - 181 mA
+     - 205 mA
+   * - White screen
+     - 525 mA
+     - 526 mA
+   * - White screen, panel power saving (ACL)
+     - 477 mA
+     - 489 mA
+   * - Video-like CPU load, screen off
+     - 81 mA, 0.1 % of the frames late
+     - 98 mA, 1.7 % late
+   * - Game-like load (60 fps wanted, one busy CPU thread)
+     - 1853 mA, 58 fps, up to 95 C
+     - 1604 mA, 40 fps, up to 89 C
+
+The systems differ too: stock runs Android with its own governors and CPU
+hotplug, mainline a small Alpine system. Video playback is not compared yet.
+In the game-like load the GPU runs at its top clock on mainline (600 MHz) and
+is the limit; the shaders are the same, the user-space driver is not (Mesa
+instead of ARM's).
 
 Things found broken in the upstream device tree
 ===============================================

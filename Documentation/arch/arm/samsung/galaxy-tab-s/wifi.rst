@@ -131,6 +131,25 @@ Suspend and WoWLAN
   is in use) and restores it at resume: a 15 minute suspend then ran
   uninterrupted at ~15 mA, still associated afterwards. Keep-alive stays at
   30 s.
+- **Resume order**: the wiphy hangs off SDIO function 1, but function 2 brings
+  the bus up. Resuming in parallel, the wiphy could run first and leave the
+  firmware in WoWL mode: connected, but deaf. Function 1 now waits for
+  function 2.
+- In suspend the firmware listens to every third DTIM beacon
+  (``suspend_bcn_li_dtim``, 0 = as while awake). Listening to every beacon cost
+  28.9 mA instead of 18.4 in one-hour runs that woke on any unicast frame.
+  Every ninth, the vendor's choice on the same network, saved nothing more in
+  short runs and delays messages by up to 0.9 s.
+- **What to wake on** is up to user space (``iw phy ... wowlan enable
+  patterns``). With "any unicast frame", name lookups of other hosts in the
+  network wake the tablet. Patterns for TCP over IPv4 and IPv6 and for UDP from
+  port 443 (QUIC) let it sleep through those: one hour associated then took
+  11.9 mA without a single wakeup, and a TCP connection was answered after
+  about a second.
+- The firmware answers ARP by itself in suspend, but not IPv6 neighbour
+  solicitations: without a wake pattern for them (ICMPv6 type 135, to
+  33:33:ff:xx:xx:xx or the own address) no IPv6 connection reaches a sleeping
+  tablet.
 - Bringing Wi-Fi back costs ~1.3 s to associate and ~1.4 s for DHCP, so
-  switching it off in long sleeps (~8 mA instead of ~15 mA) is a policy
+  switching it off in long sleeps (~8 mA instead of ~12 mA) is a policy
   choice for user space: no push messages arrive while it is off.
