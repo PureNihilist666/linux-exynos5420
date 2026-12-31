@@ -39,6 +39,7 @@ struct panfrost_devfreq {
 	struct dev_pm_qos_request mif_req;
 	struct work_struct mif_work;	/* applies mif_khz outside devfreq->lock */
 	unsigned int mif_khz;
+	bool mif_active;		/* GPU not suspended; under lock */
 };
 
 int panfrost_devfreq_init(struct panfrost_device *pfdev);

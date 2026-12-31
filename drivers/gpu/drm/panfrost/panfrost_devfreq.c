@@ -38,18 +38,25 @@ MODULE_PARM_DESC(mif_floor, "Hold a DRAM clock floor while the GPU runs at its h
  * fragment shading, so DRAM idles at its lowest clock while the GPU clocks
  * up to make up for the memory latency.  A floor tied to the GPU clock lets
  * the GPU run a step lower at the same frame rate, which costs less.
- * @freq: GPU clock in Hz, 0 = GPU suspended
+ *
+ * A suspended GPU holds no floor.  Its clock can still be changed then (an OPP
+ * voltage update, a thermal limit), so target() alone must not request one:
+ * nothing would drop it before the next GPU use.
+ * @freq: GPU clock in Hz
  */
 static void panfrost_devfreq_mif_update(struct panfrost_device *pfdev,
 					unsigned long freq)
 {
 	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
 	const struct panfrost_compatible *c = pfdev->comp;
+	unsigned long irqflags;
 	unsigned int khz;
 
 	if (!pfdevfreq->mif_dev)
 		return;
-	if (!READ_ONCE(mif_floor) || freq < c->mif_gpu_lo)
+
+	spin_lock_irqsave(&pfdevfreq->lock, irqflags);
+	if (!pfdevfreq->mif_active || !READ_ONCE(mif_floor) || freq < c->mif_gpu_lo)
 		khz = 0;
 	else if (freq >= c->mif_gpu_hi)
 		khz = c->mif_khz_hi;
@@ -62,6 +69,20 @@ static void panfrost_devfreq_mif_update(struct panfrost_device *pfdev,
 		WRITE_ONCE(pfdevfreq->mif_khz, khz);
 		queue_work(system_wq, &pfdevfreq->mif_work);
 	}
+	spin_unlock_irqrestore(&pfdevfreq->lock, irqflags);
+}
+
+static void panfrost_devfreq_mif_set_active(struct panfrost_device *pfdev,
+					    bool active)
+{
+	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
+	unsigned long irqflags;
+
+	spin_lock_irqsave(&pfdevfreq->lock, irqflags);
+	pfdevfreq->mif_active = active;
+	spin_unlock_irqrestore(&pfdevfreq->lock, irqflags);
+
+	panfrost_devfreq_mif_update(pfdev, pfdevfreq->current_frequency);
 }
 
 /*
@@ -357,7 +378,7 @@ void panfrost_devfreq_resume(struct panfrost_device *pfdev)
 	panfrost_devfreq_reset(pfdevfreq);
 
 	devfreq_resume_device(pfdevfreq->devfreq);
-	panfrost_devfreq_mif_update(pfdev, pfdevfreq->current_frequency);
+	panfrost_devfreq_mif_set_active(pfdev, true);
 }
 
 void panfrost_devfreq_suspend(struct panfrost_device *pfdev)
@@ -368,7 +389,7 @@ void panfrost_devfreq_suspend(struct panfrost_device *pfdev)
 		return;
 
 	devfreq_suspend_device(pfdevfreq->devfreq);
-	panfrost_devfreq_mif_update(pfdev, 0);	/* an idle GPU holds no DRAM floor */
+	panfrost_devfreq_mif_set_active(pfdev, false);
 }
 
 void panfrost_devfreq_record_busy(struct panfrost_devfreq *pfdevfreq)
