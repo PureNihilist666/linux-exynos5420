@@ -432,6 +432,22 @@ static int set_state_periodic(struct clock_event_device *evt)
 	return 0;
 }
 
+/*
+ * System suspend loses the tick base (TCNTB).  The secondary CPUs get it back
+ * in exynos4_mct_starting_cpu(), but the boot CPU never goes through that:
+ * without this its timer runs at twice the speed after resume and every event
+ * fires early and is re-armed for the rest, about ten interrupts per event.
+ */
+static int exynos4_mct_tick_resume(struct clock_event_device *evt)
+{
+	struct mct_clock_event_device *mevt;
+
+	mevt = container_of(evt, struct mct_clock_event_device, evt);
+	set_state_shutdown(evt);
+	exynos4_mct_write(TICK_BASE_CNT, mevt->base + MCT_L_TCNTB_OFFSET);
+	return 0;
+}
+
 static irqreturn_t exynos4_mct_tick_isr(int irq, void *dev_id)
 {
 	struct mct_clock_event_device *mevt = dev_id;
@@ -467,7 +483,7 @@ static int exynos4_mct_starting_cpu(unsigned int cpu)
 	evt->set_state_shutdown = set_state_shutdown;
 	evt->set_state_oneshot = set_state_shutdown;
 	evt->set_state_oneshot_stopped = set_state_shutdown;
-	evt->tick_resume = set_state_shutdown;
+	evt->tick_resume = exynos4_mct_tick_resume;
 	evt->features = CLOCK_EVT_FEAT_PERIODIC | CLOCK_EVT_FEAT_ONESHOT |
 			CLOCK_EVT_FEAT_PERCPU;
 	evt->rating = MCT_CLKEVENTS_RATING;
